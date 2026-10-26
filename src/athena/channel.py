@@ -96,8 +96,23 @@ async def ask(ctx: Context, args: str) -> Reply:
     body = f"{answer_text}{header}\n\n**Fontes**\n" + "\n".join(
         f"`[{p.id}]` {p.note}" for p in sources
     )
+
+    # S6: o dono marca a resposta — o sinal entra no log append-only e
+    # pesa no re-rank (penaliza o "errado", expande o "incompleto").
+    fb_action = ctx.registry.create(
+        kind="athena.feedback",
+        chat_id=ctx.chat_id,
+        user_id=ctx.user_id,
+        summary=question[:80],
+        payload={"notes": [p.note for p in passages], "query": question},
+        salt=question[:80],
+    )
     return Reply(
         text=body,
+        buttons=[[
+            Button(label="👎 errado", callback_data=f"fb:{fb_action.id}:wrong"),
+            Button(label="🧩 incompleto", callback_data=f"fb:{fb_action.id}:incomplete"),
+        ]],
         artifact_id=art.id,
         artifact_kind="resposta",
         miniapp_url=miniapp_url(ctx.config.miniapp_base, "athena", art.id),
@@ -175,6 +190,28 @@ async def write(ctx: Context, args: str) -> Reply:
                 ctx.config.miniapp_base, "athena", None, action.id)),
         ]],
     )
+
+
+async def feedback(ctx: Context, action: Any, verdict: str) -> Reply:
+    """Efeito do botao de feedback (S6): o sinal entra no log append-only.
+
+    O sinal **nao** reescreve nada: ele vai para
+    `athena/memory/feedback.jsonl` (append-only) e o retrieve passa a pesar
+    o "errado" e a expandir o "incompleto".
+    """
+    from . import feedback as fb_mod
+
+    notes = list(action.payload.get("notes") or [])
+    query = str(action.payload.get("query") or "")
+    if verdict not in fb_mod.VERDICTS:
+        return Reply(text=f"⚠️ veredito invalido: `{verdict}`.")
+    if not notes:
+        return Reply(text="⚠️ essa resposta nao tem fontes para marcar.")
+    fb_mod.record(verdict, notes, query=query, source="telegram")
+    feats = fb_mod.write_features()
+    return Reply(text=(f"✅ anotado: **{verdict}** em {len(notes)} fonte(s).\n"
+                       f"_o re-rank ja pesa o sinal (o indice e o vault seguem intactos)._"
+                       + (f"\n_expansao: {len(feats.get('expand') or [])} nota(s)._")))
 
 
 async def approved(ctx: Context, action: Any) -> Reply | None:
