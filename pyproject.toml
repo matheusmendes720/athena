@@ -1,0 +1,65 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "athena"
+version = "0.1.0"
+description = "Telegram agent over the Obsidian vault: hybrid RAG, per-turn structured memory, self-healing"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "Proprietary" }
+
+dependencies = [
+  "aiogram>=3.13,<4",
+  "httpx>=0.27",
+  "jsonschema>=4.23",
+  "numpy>=1.26",
+  "rapidfuzz>=3.9",
+  "mcp>=1.2",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0",
+  "pytest-asyncio>=0.24",
+  "ruff>=0.7",
+  "mypy>=1.13",
+]
+
+[project.scripts]
+athena = "athena.__main__:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/athena"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+# `-p no:langsmith_plugin`: o plugin de tracing do LangSmith quebra a COLETA
+# no Python 3.14 (opentelemetry StopIteration em import) e nao tem nada a ver
+# com estes testes. Medido em 2026-10-26.
+addopts = "-ra --strict-markers -p no:langsmith_plugin"
+markers = [
+  "integration: precisa do vault, do MCP ou da rede",
+  "slow: > 2s",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "PTH", "RUF"]
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101"]
+
+[tool.mypy]
+python_version = "3.11"
+packages = ["athena"]
+mypy_path = "src"
+warn_unused_ignores = true
+no_implicit_optional = true

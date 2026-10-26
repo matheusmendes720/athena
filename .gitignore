@@ -1,0 +1,45 @@
+# segredos — nunca no repo
+.env
+.env.*
+*.env
+!*.env.example
+secrets.env
+*.key
+*.crt
+*.pem
+*_token
+*_token.*
+
+# índice e memória (derivados — reconstruíveis)
+index.sqlite
+index.sqlite-*
+retrieval/index.sqlite
+retrieval/index.sqlite-*
+memory/*.sqlite
+memory/*.sqlite-*
+memory/turns.jsonl
+memory/policy.json
+
+# runtime
+logs/
+*.log
+sessions/
+transcripts/
+
+# python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+dist/
+build/
+
+# editor / SO
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
