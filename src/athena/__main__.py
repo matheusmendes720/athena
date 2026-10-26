@@ -5,7 +5,6 @@
     athena doctor [--json]
     athena serve
     athena ask "<pergunta>"      (apos a W2)
-    athena retrieve "<termos>"   (apos a W2)
 
 `doctor` e `validate-contracts` rodam em **stdlib + jsonschema**: nao importam
 `aiogram`, nao tocam o vault e nao precisam do indice montado.
@@ -65,13 +64,23 @@ def _cmd_serve(args: argparse.Namespace) -> int:
 
 
 def _cmd_ask(args: argparse.Namespace) -> int:
-    try:
-        from .core import retrieve  # type: ignore[attr-defined]
-    except ImportError as exc:
-        print(f"retrieval indisponivel: {exc}", file=sys.stderr)
-        print("a W2 promove o motor: veja retrieval/README.md", file=sys.stderr)
-        return 2
-    return int(retrieve.answer(args.question))
+    from .planner import plan_for
+    from .retrieve import retrieve
+
+    plan = plan_for(args.question, {})
+    res = retrieve(args.question, plan)
+    if not res.candidates:
+        print("sem resultado", file=sys.stderr)
+        for d in res.degraded:
+            print(f"degraded: {d}", file=sys.stderr)
+        return 1
+    for i, c in enumerate(res.candidates, start=1):
+        print(f"{i:2d}. {c.fused:.5f}  {c.note}")
+        if c.snippet:
+            print(f"      {c.snippet[:160]}")
+    if res.degraded:
+        print("degraded: " + ", ".join(res.degraded), file=sys.stderr)
+    return 0
 
 
 def _cmd_paths(args: argparse.Namespace) -> int:

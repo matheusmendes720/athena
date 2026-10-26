@@ -19,7 +19,7 @@ precisa fechar — uma spec sem gate nao sabe dizer quando terminou.
 |---|---|---|---|
 | [`SPEC-01-intake-and-intent`](SPEC-01-intake-and-intent.md) | Intake: pergunta -> intencao, entidades, keyphrases | A-1 | ⛔ rascunho |
 | [`SPEC-02-planner-and-memory`](SPEC-02-planner-and-memory.md) | O planner e as 4 camadas de memoria | A-5 | ⛔ rascunho |
-| [`SPEC-03-retrieve`](SPEC-03-retrieve.md) | A recuperacao hibrida | A-2, A-4 | ⛔ rascunho |
+| [`SPEC-03-retrieve`](SPEC-03-retrieve.md) | A recuperacao hibrida | A-2, A-4 | 🟡 casca ligada (braco denso pendente D-3) |
 | [`SPEC-04-grounding`](SPEC-04-grounding.md) | O gate de grounding por chunk | A-3 | ⛔ rascunho |
 | [`SPEC-05-resolve-fuzzy`](SPEC-05-resolve-fuzzy.md) | A resolucao fuzzy das arestas quebradas | A-4 | ⛔ rascunho |
 | [`SPEC-06-health-selfhealing`](SPEC-06-health-selfhealing.md) | As 4 superficies de auto-cura | A-6 | ⛔ rascunho |

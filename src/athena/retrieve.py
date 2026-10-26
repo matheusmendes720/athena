@@ -4,17 +4,26 @@ RRF consome RANK, nao score: escala-livre e agnostico ao modelo de
 embedding. O grafo entra DEPOIS da primeira fusao, com peso 0.5, para
 ELEVAR um documento ja plausivel — nunca introduzir um.
 
-O motor vive em retrieval/vaultsearch.py (W2). Este modulo e a casca
-que o expoe para o bot.
+O motor vive em retrieval/vaultsearch.py (W2, promovido em 2026-10-26).
+Este modulo e a casca que o expoe para o bot.
 
 **Spec:** docs/specs/SPEC-03-retrieve.md
 """
 
 from __future__ import annotations
 
+import importlib.util
+import os
+import sqlite3
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Sequence
+
+from athena.core import paths
+
+#: o motor ja carregado (import por caminho: `retrieval/` nao e pacote)
+_ENGINE = None
+_ENGINE_TRIED = False
 
 
 @dataclass(frozen=True)
@@ -41,10 +50,76 @@ class Result:
     degraded: list[str] = field(default_factory=list)
 
 
+def _load_engine():
+    """Carrega `retrieval/vaultsearch.py` por caminho (nao e pacote installed)."""
+    global _ENGINE, _ENGINE_TRIED
+    if _ENGINE_TRIED:
+        return _ENGINE
+    _ENGINE_TRIED = True
+    path = Path(os.environ.get("ATHENA_ENGINE_PATH") or (paths.retrieval_dir() / "vaultsearch.py"))
+    if not path.exists():
+        return None
+    spec = importlib.util.spec_from_file_location("athena_vaultsearch", path)
+    if spec is None or spec.loader is None:
+        return None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    _ENGINE = mod
+    return _ENGINE
+
+
 def retrieve(query: str, plan, index_path: Path | None = None) -> Result:
     """Recupera usando o motor promovido.
 
-    TODO(SPEC-03): ligar no vaultsearch.py (W2). ate la, a casca existe e
-    devolve vazio — sem fingir resultado.
+    Degrada em vez de quebrar: motor ausente, indice ausente ou braco pedido
+    e nao disponivel viram `degraded` — nunca resultado inventado.
     """
-    raise NotImplementedError("SPEC-03: o motor de retrieval ainda nao foi promovido")
+    engine = _load_engine()
+    if engine is None:
+        return Result(degraded=["motor"])
+
+    index = Path(index_path) if index_path else paths.index_path()
+    if not index.exists():
+        return Result(degraded=["indice"])
+
+    k = int(getattr(plan, "k", 0) or 0) or 20
+    # o motor carrega os caps do SPEC-03 (1 hop, 12 sementes, 40 notas);
+    # o plano nao pode afrouxar o hop
+    if getattr(plan, "hops", 1) != 1:
+        engine.GRAPH_HOPS = 1
+
+    con = sqlite3.connect(f"file:{index.as_posix()}?mode=ro", uri=True)
+    try:
+        raw, stats = engine.search(con, query, k=k)
+    finally:
+        con.close()
+
+    arms: list[str] = []
+    if stats.get("bm25_hits"):
+        arms.append("bm25")
+    if stats.get("vector_hits"):
+        arms.append("dense")
+    if stats.get("graph_notes"):
+        arms.append("graph")
+
+    wanted = set(getattr(plan, "arms", ()) or ())
+    degraded = [a for a in ("bm25", "dense", "graph") if a in wanted and a not in arms]
+
+    cands: list[Candidate] = []
+    for i, r in enumerate(raw, start=1):
+        text = " ".join((r.get("text") or "").split())
+        cands.append(Candidate(
+            note=r.get("path") or "",
+            chunk_id=r.get("chunk_id"),
+            rank_graph=1 if r.get("from_graph") else None,
+            fused=float(r.get("rrf_score") or 0.0),
+            snippet=text[:280],
+        ))
+
+    return Result(
+        candidates=cands,
+        arms_used=tuple(arms),
+        notes_reached=len({r.get("note_id") for r in raw}),
+        edges_traversed=0,  # o motor nao expoe a contagem de arestas
+        degraded=degraded,
+    )
