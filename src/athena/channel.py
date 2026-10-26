@@ -1,0 +1,231 @@
+"""A superficie da Athena no Telegram.
+
+Os comandos: `/ask`, `/why`, `/sources`, `/stats`, `/write`.
+
+O `/ask` e o unico que **sintetiza**: recupera do indice (BM25 + grafo),
+manda os trechos para o modelo (MiniMax cloud) e devolve a resposta **com
+citacao**. A citacao nao e enfeite: o grounding mecanico confere se os ids
+citados existem nos trechos recuperados — se o modelo inventar um id, a
+resposta sai rotulada como nao fundamentada, nao como resposta.
+
+O `/write` **propoe**: cria um rascunho na inbox e espera o botao. Nada
+entra no vault sem o dono apertar "Aprovar" (SPEC-07 da Athena).
+
+**Spec:** docs/specs/SPEC-07-telegram-surface.md
+"""
+
+from __future__ import annotations
+
+import re
+import time
+from pathlib import Path
+from typing import Any
+
+from telegram_channel.apps import miniapp_url
+from telegram_channel.bot import Button, Reply
+from telegram_channel.context import Context
+from telegram_channel.llm import LLMError
+from telegram_channel.llm import chat as llm_chat
+from telegram_channel.render import excerpt
+
+from .core import paths
+from .planner import plan_for
+from .retrieve import retrieve
+
+#: quantos trechos vao para o modelo
+PASSAGES = 6
+
+#: o prompt do sistema: so os trechos, so citacao
+SYSTEM = (
+    "Você responde em português do Brasil, com base EXCLUSIVA nos trechos "
+    "fornecidos. Cite os trechos usados com [S1], [S2]... Se os trechos não "
+    "respondem à pergunta, diga exatamente isso e não invente. Seja direto."
+)
+
+_CITE = re.compile(r"\[S(\d+)\]")
+
+
+def _passages(candidates: list[Any]) -> list[dict[str, Any]]:
+    out = []
+    for i, c in enumerate(candidates[:PASSAGES], start=1):
+        out.append({
+            "id": f"S{i}",
+            "note": c.note,
+            "snippet": c.snippet,
+            "fused": c.fused,
+            "from_graph": c.rank_graph is not None,
+        })
+    return out
+
+
+def _grounded(answer: str, passages: list[dict[str, Any]]) -> tuple[bool, list[str]]:
+    """Grounding **mecanico**: os ids citados existem nos trechos?"""
+    cited = sorted({f"S{n}" for n in _CITE.findall(answer)})
+    valid = {p["id"] for p in passages}
+    return bool(cited) and all(c in valid for c in cited), cited
+
+
+async def ask(ctx: Context, args: str) -> Reply:
+    """`/ask <pergunta>` — a pergunta, a resposta e a citacao."""
+    question = (args or "").strip()
+    if not question:
+        return Reply(text="Uso: `/ask <pergunta>`")
+
+    started = time.perf_counter()
+    plan = plan_for(question, {})
+    result = retrieve(question, plan)
+    session = ctx.session
+    session.turns += 1
+    session.last_question = question
+    session.degraded = list(result.degraded)
+
+    if not result.candidates:
+        return Reply(text=(
+            "Não achei nada no vault para essa pergunta.\n"
+            f"_degradado: {', '.join(result.degraded) or 'nenhum'}_"
+        ))
+
+    passages = _passages(result.candidates)
+    session.last_candidates = passages
+    session.last_ranks = [{"id": p["id"], "note": p["note"], "fused": p["fused"],
+                           "graph": p["from_graph"]} for p in passages]
+
+    prompt = "TRECHOS:\n" + "\n\n".join(
+        f"[{p['id']}] {p['note']}\n{p['snippet']}" for p in passages
+    ) + f"\n\nPERGUNTA: {question}"
+
+    try:
+        result_llm = llm_chat(prompt, system=SYSTEM)
+        answer = result_llm.text
+        llm_error = ""
+    except LLMError as exc:
+        answer = ""
+        llm_error = str(exc)
+
+    total_ms = (time.perf_counter() - started) * 1000
+    session.last_latency_ms = total_ms
+
+    if llm_error:
+        # sem modelo: devolve os trechos, sem fingir resposta
+        linhas = "\n".join(f"[{p['id']}] {p['note']}" for p in passages)
+        session.last_sources = [{"id": p["id"], "note": p["note"], "snippet": p["snippet"]}
+                                 for p in passages]
+        art = ctx.store.publish("athena.passages",
+                                f"# {question}\n\n{linhas}\n\n"
+                                + "\n\n".join(f"## {p['note']}\n{p['snippet']}" for p in passages),
+                                {"question": question, "ns": "athena"})
+        return Reply(
+            text=(f"⚠️ sem síntese ({llm_error}) — os trechos recuperados:\n{linhas}\n"
+                  f"_recuperação em {total_ms:.0f} ms_"),
+            artifact_id=art.id,
+            artifact_kind="trechos",
+            miniapp_url=miniapp_url(ctx.config.miniapp_base, "athena", art.id),
+        )
+
+    ok, cited = _grounded(answer, passages)
+    sources = [p for p in passages if p["id"] in cited] or passages[:3]
+    session.last_answer = answer
+    session.last_sources = [{"id": p["id"], "note": p["note"], "snippet": p["snippet"]}
+                             for p in sources]
+
+    art = ctx.store.publish("athena.answer",
+                            f"# {question}\n\n{answer}\n\n## Trechos\n"
+                            + "\n\n".join(f"### [{p['id']}] {p['note']}\n{p['snippet']}"
+                                          for p in passages),
+                            {"question": question, "ns": "athena", "grounded": ok})
+
+    header = "" if ok else "\n\n⚠️ _a resposta cita ids que não vieram dos trechos — tratando como não fundamentada_"
+    body = f"{answer}{header}\n\n**Fontes**\n" + "\n".join(
+        f"`[{p['id']}]` {p['note']}" for p in sources
+    )
+    return Reply(
+        text=body,
+        artifact_id=art.id,
+        artifact_kind="resposta",
+        miniapp_url=miniapp_url(ctx.config.miniapp_base, "athena", art.id),
+    )
+
+
+async def why(ctx: Context, args: str) -> Reply:
+    """`/why` — o rank de cada braco na ultima recuperacao."""
+    session = ctx.session
+    if not session.last_ranks:
+        return Reply(text="Ainda não houve busca nesta sessão. Use `/ask <pergunta>`.")
+    linhas = []
+    for i, r in enumerate(session.last_ranks, start=1):
+        bracos = "bm25+grafo" if r["graph"] else "bm25"
+        linhas.append(f"{i}. `{r['note']}` — {r['fused']:.5f} ({bracos})")
+    return Reply(text=("**Por que estas notas apareceram**\n" + "\n".join(linhas)
+                       + "\n\n_RRF funde o rank dos braços; `score` do servidor MCP é `null`._"))
+
+
+async def sources(ctx: Context, args: str) -> Reply:
+    """`/sources` — as notas citadas na ultima resposta."""
+    session = ctx.session
+    if not session.last_sources:
+        return Reply(text="Sem fontes ainda (use `/ask`).")
+    linhas = "\n".join(f"`[{s['id']}]` {s['note']}" for s in session.last_sources)
+    return Reply(text=f"**Fontes da última resposta**\n{linhas}")
+
+
+async def stats(ctx: Context, args: str) -> Reply:
+    """`/stats` — latencia, bracos, degradacoes, turnos."""
+    session = ctx.session
+    linhas = [
+        f"turnos nesta sessão: **{session.turns}**",
+        f"última latência (recuperação+síntese): **{session.last_latency_ms:.0f} ms**",
+        f"degradado: **{', '.join(session.degraded) or 'nenhum'}**",
+        f"fontes da última resposta: **{len(session.last_sources)}**",
+    ]
+    if session.last_ranks:
+        grafo = sum(1 for r in session.last_ranks if r["graph"])
+        linhas.append(f"braços: bm25 + grafo ({grafo}chner(s) vinda(s) do grafo)")
+    return Reply(text="**Estatísticas**\n" + "\n".join(linhas))
+
+
+# --------------------------------------------------------------------- write
+DRAFT_DIR = "_athena/inbox"
+
+
+def _draft_path(title: str) -> Path:
+    safe = re.sub(r"[^A-Za-z0-9 _-]", "", title).strip().replace(" ", "-")[:60] or "rascunho"
+    return paths.vault_root() / DRAFT_DIR / f"{safe}.md"
+
+
+async def write(ctx: Context, args: str) -> Reply:
+    """`/write <proposta>` — **propoe**; grava so depois de `/approve`."""
+    text = (args or "").strip()
+    if not text:
+        return Reply(text="Uso: `/write <a nota que você quer>`")
+    action = ctx.registry.create(
+        kind="athena.write",
+        chat_id=ctx.chat_id,
+        user_id=ctx.user_id,
+        summary=excerpt(text, 80),
+        payload={"text": text},
+        salt=text[:80],
+    )
+    return Reply(
+        text=("📝 **rascunho proposto**\n"
+              f"_{excerpt(text, 300)}_\n\n"
+              "Aprovar grava em `" + DRAFT_DIR + "/` (não no vault)."),
+        buttons=[[
+            Button(label="✅ Aprovar", callback_data=f"hil:{action.id}:yes"),
+            Button(label="❌ Rejeitar", callback_data=f"hil:{action.id}:no"),
+        ]],
+    )
+
+
+async def approved(ctx: Context, action: Any) -> Reply | None:
+    """Efeito de `/write` aprovado: grava o rascunho na inbox do vault."""
+    text = (action.payload.get("text") or "").strip()
+    if not text:
+        return None
+    path = _draft_path(text)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        path.write_text(path.read_text(encoding="utf-8") + "\n\n" + text + "\n", encoding="utf-8")
+    else:
+        path.write_text(text + "\n", encoding="utf-8")
+    ctx.registry.mark_done(action.id)
+    return Reply(text=f"✅ rascunho gravado: `{path}`")
