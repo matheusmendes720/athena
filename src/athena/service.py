@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import os
 import secrets
+import sys
 import threading
 import time
 from pathlib import Path
@@ -30,9 +31,16 @@ from typing import Any
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from .answer import answer as synthesize
+from .answer import passages as to_passages
 from .core import paths
 from .planner import plan_for
 from .retrieve import retrieve
+
+#: o cliente do modelo mora no escopo do canal (mesma credencial, mesmo cliente)
+_TELEGRAM_SRC = Path(__file__).resolve().parents[3] / "telegram" / "src"
+if str(_TELEGRAM_SRC) not in sys.path:
+    sys.path.insert(0, str(_TELEGRAM_SRC))
 
 #: onde o token vive (fora do git)
 TOKEN_FILE_ENV = "ATHENA_SERVICE_TOKEN_FILE"
@@ -119,18 +127,25 @@ def create_app() -> FastAPI:
         plan = plan_for(question, {})
         res = retrieve(question, plan)
         sources = [{"note": c.note, "fused": c.fused, "snippet": c.snippet} for c in res.candidates]
+        # a MESMA sintese (e o MESMO grounding) do Telegram — `athena.answer`
+        psg = to_passages(res.candidates)
+        synth = synthesize(question, psg, degraded=res.degraded)
         with _LOCK:
             _LAST.update(question=question, asked_at=time.time(), sources=sources,
-                         degraded=res.degraded)
+                         degraded=synth.degraded)
         body = _envelope(
             ok=bool(res.candidates),
             data={
                 "question": question,
+                "answer": synth.text,
+                "grounded": synth.grounded,
+                "cited": synth.cited,
+                "passages": [p.as_dict() for p in psg],
                 "candidates": sources,
                 "arms_used": list(res.arms_used),
                 "notes_reached": res.notes_reached,
             },
-            degraded=res.degraded,
+            degraded=synth.degraded,
             started=started,
         )
         return JSONResponse(body, status_code=200)

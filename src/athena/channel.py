@@ -24,45 +24,12 @@ from typing import Any
 from telegram_channel.apps import miniapp_url
 from telegram_channel.bot import Button, Reply
 from telegram_channel.context import Context
-from telegram_channel.llm import LLMError
-from telegram_channel.llm import chat as llm_chat
 from telegram_channel.render import excerpt
 
+from . import answer as answer_mod
 from .core import paths
 from .planner import plan_for
 from .retrieve import retrieve
-
-#: quantos trechos vao para o modelo
-PASSAGES = 6
-
-#: o prompt do sistema: so os trechos, so citacao
-SYSTEM = (
-    "Você responde em português do Brasil, com base EXCLUSIVA nos trechos "
-    "fornecidos. Cite os trechos usados com [S1], [S2]... Se os trechos não "
-    "respondem à pergunta, diga exatamente isso e não invente. Seja direto."
-)
-
-_CITE = re.compile(r"\[S(\d+)\]")
-
-
-def _passages(candidates: list[Any]) -> list[dict[str, Any]]:
-    out = []
-    for i, c in enumerate(candidates[:PASSAGES], start=1):
-        out.append({
-            "id": f"S{i}",
-            "note": c.note,
-            "snippet": c.snippet,
-            "fused": c.fused,
-            "from_graph": c.rank_graph is not None,
-        })
-    return out
-
-
-def _grounded(answer: str, passages: list[dict[str, Any]]) -> tuple[bool, list[str]]:
-    """Grounding **mecanico**: os ids citados existem nos trechos?"""
-    cited = sorted({f"S{n}" for n in _CITE.findall(answer)})
-    valid = {p["id"] for p in passages}
-    return bool(cited) and all(c in valid for c in cited), cited
 
 
 async def ask(ctx: Context, args: str) -> Reply:
@@ -85,58 +52,49 @@ async def ask(ctx: Context, args: str) -> Reply:
             f"_degradado: {', '.join(result.degraded) or 'nenhum'}_"
         ))
 
-    passages = _passages(result.candidates)
-    session.last_candidates = passages
-    session.last_ranks = [{"id": p["id"], "note": p["note"], "fused": p["fused"],
-                           "graph": p["from_graph"]} for p in passages]
+    passages = answer_mod.passages(result.candidates)
+    session.last_candidates = [p.as_dict() for p in passages]
+    session.last_ranks = [{"id": p.id, "note": p.note, "fused": p.fused,
+                           "graph": p.from_graph} for p in passages]
 
-    prompt = "TRECHOS:\n" + "\n\n".join(
-        f"[{p['id']}] {p['note']}\n{p['snippet']}" for p in passages
-    ) + f"\n\nPERGUNTA: {question}"
-
-    try:
-        result_llm = llm_chat(prompt, system=SYSTEM)
-        answer = result_llm.text
-        llm_error = ""
-    except LLMError as exc:
-        answer = ""
-        llm_error = str(exc)
-
+    # a sintese e o grounding moram em `athena.answer` — a MESMA regra do HTTP
+    res = answer_mod.answer(question, passages, degraded=result.degraded)
     total_ms = (time.perf_counter() - started) * 1000
     session.last_latency_ms = total_ms
+    session.degraded = list(res.degraded)
 
-    if llm_error:
+    if res.error:
         # sem modelo: devolve os trechos, sem fingir resposta
-        linhas = "\n".join(f"[{p['id']}] {p['note']}" for p in passages)
-        session.last_sources = [{"id": p["id"], "note": p["note"], "snippet": p["snippet"]}
-                                 for p in passages]
+        linhas = "\n".join(f"[{p.id}] {p.note}" for p in passages)
+        session.last_sources = [p.as_dict() for p in passages]
         art = ctx.store.publish("athena.passages",
                                 f"# {question}\n\n{linhas}\n\n"
-                                + "\n\n".join(f"## {p['note']}\n{p['snippet']}" for p in passages),
+                                + "\n\n".join(f"## {p.note}\n{p.snippet}" for p in passages),
                                 {"question": question, "ns": "athena"})
         return Reply(
-            text=(f"⚠️ sem síntese ({llm_error}) — os trechos recuperados:\n{linhas}\n"
+            text=(f"⚠️ sem síntese ({res.error}) — os trechos recuperados:\n{linhas}\n"
                   f"_recuperação em {total_ms:.0f} ms_"),
             artifact_id=art.id,
             artifact_kind="trechos",
             miniapp_url=miniapp_url(ctx.config.miniapp_base, "athena", art.id),
         )
 
-    ok, cited = _grounded(answer, passages)
-    sources = [p for p in passages if p["id"] in cited] or passages[:3]
-    session.last_answer = answer
-    session.last_sources = [{"id": p["id"], "note": p["note"], "snippet": p["snippet"]}
+    answer_text = res.text
+    ok = res.grounded
+    sources = res.sources
+    session.last_answer = answer_text
+    session.last_sources = [{"id": p.id, "note": p.note, "snippet": p.snippet}
                              for p in sources]
 
     art = ctx.store.publish("athena.answer",
-                            f"# {question}\n\n{answer}\n\n## Trechos\n"
-                            + "\n\n".join(f"### [{p['id']}] {p['note']}\n{p['snippet']}"
+                            f"# {question}\n\n{answer_text}\n\n## Trechos\n"
+                            + "\n\n".join(f"### [{p.id}] {p.note}\n{p.snippet}"
                                           for p in passages),
                             {"question": question, "ns": "athena", "grounded": ok})
 
     header = "" if ok else "\n\n⚠️ _a resposta cita ids que não vieram dos trechos — tratando como não fundamentada_"
-    body = f"{answer}{header}\n\n**Fontes**\n" + "\n".join(
-        f"`[{p['id']}]` {p['note']}" for p in sources
+    body = f"{answer_text}{header}\n\n**Fontes**\n" + "\n".join(
+        f"`[{p.id}]` {p.note}" for p in sources
     )
     return Reply(
         text=body,

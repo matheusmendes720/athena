@@ -65,10 +65,16 @@ curl -s -X POST https://flytwist.tail78a4a0.ts.net/athena/v1/ask \
 | Rota | O que é |
 |---|---|
 | `GET /health` | vivo? e o que está degradado (200 **mesmo** degradado) |
-| `POST /v1/ask` | a pergunta → candidatos com caminho real no vault |
+| `POST /v1/ask` | a pergunta → **resposta citada e fundamentada** + os trechos (`S1`, `S2`…) + os candidatos com caminho real no vault |
 | `GET /v1/status` | o que o serviço está fazendo agora |
 | `GET /v1/sources` | de onde veio a última resposta |
 | `GET /v1/events` | SSE de heartbeat (o TUI mostra "vivo") |
+
+> A sintese e o grounding do `/v1/ask` são os **mesmos** do bot do
+> Telegram — `athena/src/athena/answer.py`, um modulo so. A regra de
+> "todo `[S…]` citado tem de vir de um trecho" nao pode divergir entre o
+> Telegram e o celular. Medido 2026-10-26: `grounded: true`,
+> `cited: ["S2","S5"]` numa pergunta real.
 
 O token é **por serviço**: `athena/config/logs/service-token` (gitignored) no PC,
 `~/.config/mobile-harness/athena-token` (600) no celular. A rota no tailnet se

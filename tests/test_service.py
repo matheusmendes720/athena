@@ -15,6 +15,21 @@ if str(SRC) not in sys.path:
 from athena.service import create_app, load_token  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _sem_rede(monkeypatch):
+    """A suite nao toca a rede: o modelo e um duble.
+
+    O caminho real (MiniMax de verdade) e medido no servico vivo, nao no
+    teste — um teste que depende da rede falha porweather, nao por codigo.
+    """
+    import telegram_channel.llm as llm
+
+    def fake_chat(prompt: str, system: str | None = None, **kwargs):
+        return type("R", (), {"text": "resposta de teste [S1]", "ms": 1.0})()
+
+    monkeypatch.setattr(llm, "chat", fake_chat)
+
+
 @pytest.fixture(scope="module")
 def client(tmp_path_factory, monkeypatch_module=None):
     import os
@@ -54,6 +69,41 @@ def test_ask_devolve_envelope(client):
         assert all(c["note"] for c in body["data"]["candidates"])
     else:
         assert body["degraded"], "falhou sem dizer o que degradou"
+
+
+def test_ask_sintetiza_com_grounding(client, monkeypatch):
+    """A mesma sintese do Telegram: resposta citada e fundamentada."""
+    import telegram_channel.llm as llm
+
+    def fake_chat(prompt: str, system: str | None = None, **kwargs):
+        assert "PERGUNTA" in prompt
+        return type("R", (), {"text": "a resposta cita [S1]", "ms": 1.0})()
+
+    monkeypatch.setattr(llm, "chat", fake_chat)
+
+    r = client.post("/v1/ask", json={"question": "embedding vector dimensions"},
+                    headers={"Authorization": f"Bearer {load_token()}"})
+    assert r.status_code == 200
+    data = r.json()["data"]
+    assert data["answer"] == "a resposta cita [S1]"
+    assert data["grounded"] is True
+    assert data["cited"] == ["S1"]
+    assert "grounding" not in r.json()["degraded"]
+
+
+def test_ask_sem_modelo_degrada_sem_inventar(client, monkeypatch):
+    import telegram_channel.llm as llm
+
+    def fake_chat(prompt: str, system: str | None = None, **kwargs):
+        raise RuntimeError("sem credencial")
+
+    monkeypatch.setattr(llm, "chat", fake_chat)
+
+    r = client.post("/v1/ask", json={"question": "embedding vector dimensions"},
+                    headers={"Authorization": f"Bearer {load_token()}"})
+    body = r.json()
+    assert body["data"]["answer"] == ""
+    assert "llm" in body["degraded"]
 
 
 def test_ask_sem_question_400(client):

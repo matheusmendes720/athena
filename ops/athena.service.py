@@ -86,6 +86,10 @@ def supervise(surface: str = "bot") -> int:
     log(f"supervisor iniciado (superficie: {surface})")
     env = dict(os.environ)
     env["PYTHONPATH"] = str(SRC)
+    # o cliente do modelo (MiniMax) mora no escopo do canal
+    telegram_src = ROOT.parent / "telegram" / "src"
+    if telegram_src.exists():
+        env["PYTHONPATH"] = f"{SRC}{os.pathsep}{telegram_src}"
     failures = 0
     stopping = False
 
