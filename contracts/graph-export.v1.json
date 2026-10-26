@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://athena.local/contracts/graph-export.v1.json",
+  "title": "graph-export.v1",
+  "description": "O ego-graph de um escopo do vault: as notas do prefixo e as arestas internas (depth=1). Export do indice derivado, modo leitura.",
+  "type": "object",
+  "required": ["version", "scope", "depth", "index", "nodes", "edges"],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "const": "graph-export.v1" },
+    "scope": {
+      "type": "object",
+      "description": "O escopo do export. Nunca uma string livre: o escopo e um prefixo de notes.path.",
+      "required": ["kind", "prefix"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "path-prefix" },
+        "prefix": { "type": "string", "minLength": 1 }
+      }
+    },
+    "depth": { "const": 1 },
+    "index": {
+      "type": "object",
+      "description": "O estado do indice no momento do export (e um snapshot, nao o vault).",
+      "required": ["notes", "mtime", "truncated"],
+      "additionalProperties": false,
+      "properties": {
+        "notes": { "type": "integer", "minimum": 1 },
+        "mtime": { "type": ["string", "null"] },
+        "truncated": { "type": "boolean" }
+      }
+    },
+    "nodes": {
+      "type": "array",
+      "maxItems": 400,
+      "items": {
+        "type": "object",
+        "required": ["id", "path", "title", "type"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "integer" },
+          "path": { "type": "string", "minLength": 1 },
+          "title": { "type": "string" },
+          "type": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "edges": {
+      "type": "array",
+      "maxItems": 800,
+      "description": "Wikilinks resolvidos dentro do escopo. As arestas penduradas (dst_id nulo) nao entram.",
+      "items": {
+        "type": "object",
+        "required": ["source", "target"],
+        "additionalProperties": false,
+        "properties": {
+          "source": { "type": "integer" },
+          "target": { "type": "integer" }
+        }
+      }
+    }
+  }
+}
