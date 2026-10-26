@@ -170,6 +170,9 @@ async def write(ctx: Context, args: str) -> Reply:
         buttons=[[
             Button(label="✅ Aprovar", callback_data=f"hil:{action.id}:yes"),
             Button(label="❌ Rejeitar", callback_data=f"hil:{action.id}:no"),
+        ], [
+            Button(label="🗂 abrir no app", web_app_url=miniapp_url(
+                ctx.config.miniapp_base, "athena", None, action.id)),
         ]],
     )
 
