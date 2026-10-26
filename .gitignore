@@ -19,6 +19,8 @@ memory/*.sqlite
 memory/*.sqlite-*
 memory/turns.jsonl
 memory/policy.json
+memory/feedback.jsonl
+config/feedback-features.json
 
 # runtime
 logs/
