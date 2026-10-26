@@ -7,7 +7,7 @@ turno**, **resolução fuzzy** das arestas quebradas e **auto-cura**.
 > 📄 **[`product.md`](./product.md) é a definição do produto.** Leia antes de
 > qualquer código. Este README é o como-usar.
 
-**Estado:** ⛔ sem código de produção (o motor de retrieval já existe e está medido) ·
+**Estado:** 🟡 retrieval ligado + superfície HTTP no tailnet (o bot do Telegram ainda não) ·
 **Host:** PC (Windows) · **Stack:** Python 3.11+ · `aiogram` 3.x · `numpy`
 
 ## O que ele faz (e o que ele não faz)
@@ -44,6 +44,37 @@ python -m athena ask "o que o KG diz sobre hierarchical attention?"
 # degradar de propósito, para provar que degrada
 python -m athena health --simulate mcp-down
 ```
+
+## A superfície HTTP (o canal do celular)
+
+> O canal que o **aparelho** mediu como vivo: HTTPS no tailnet, com bearer.
+> Contrato completo em [`../../docs/app-foundation/CONTRACT.md`](../../docs/app-foundation/CONTRACT.md).
+
+```bash
+# subir (sobrevive no logon: o supervisor esta no Startup folder)
+python ops/athena.service.py --run --surface http
+
+# do celular (o token vive em ~/.config/mobile-harness/athena-token, 600)
+curl -s https://flytwist.tail78a4a0.ts.net/athena/health
+curl -s -X POST https://flytwist.tail78a4a0.ts.net/athena/v1/ask \
+  -H "Authorization: Bearer $(cat ~/.config/mobile-harness/athena-token)" \
+  -H "Content-Type: application/json" \
+  -d '{"question":"blocagem de sangue"}'
+```
+
+| Rota | O que é |
+|---|---|
+| `GET /health` | vivo? e o que está degradado (200 **mesmo** degradado) |
+| `POST /v1/ask` | a pergunta → candidatos com caminho real no vault |
+| `GET /v1/status` | o que o serviço está fazendo agora |
+| `GET /v1/sources` | de onde veio a última resposta |
+| `GET /v1/events` | SSE de heartbeat (o TUI mostra "vivo") |
+
+O token é **por serviço**: `athena/config/logs/service-token` (gitignored) no PC,
+`~/.config/mobile-harness/athena-token` (600) no celular. A rota no tailnet se
+instala (e se prova) com
+[`bridge/scripts/site-route.ps1`](../../bridge/scripts/site-route.ps1):
+`powershell -File bridge/scripts/site-route.ps1 -Path /athena -Port 27210`.
 
 ## Estrutura
 
