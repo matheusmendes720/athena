@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/matheusmendes720/athena/contracts/policy.schema.json",
+  "title": "Query policy — camada de memoria M2",
+  "description": "Mapeia classe de consulta -> plano de retrieval. E a memoria que a Athena le no turno seguinte. v0 (2026-10-26): a forma esta definida; a calibracao (os numeros) depende da W4 e de um conjunto de perguntas com resposta conhecida.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "default_plan", "classes"],
+  "properties": {
+    "version": { "type": "string", "description": "Semver da politica. Mudanca de pesos = bump." },
+    "updated_at": { "type": "string", "format": "date-time" },
+    "default_plan": { "$ref": "#/$defs/plan" },
+    "classes": {
+      "type": "object",
+      "description": "Chave = nome da classe de consulta. Valor = plano base + contadores de adaptacao.",
+      "additionalProperties": { "$ref": "#/$defs/class" }
+    },
+    "globals": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "graph_max_seeds": { "type": "integer", "minimum": 1, "maximum": 12, "description": "Teto de notas-semente. Medido: 12." },
+        "graph_max_notes": { "type": "integer", "minimum": 1, "maximum": 40, "description": "Teto de expansao total. Medido: 40 (sem ele, um hub puxou 142)." },
+        "rrf_k": { "type": "integer", "minimum": 1, "description": "Constante do RRF. Cormack et al. fixaram 60 no piloto e nao mexeram." },
+        "candidate_k": { "type": "integer", "minimum": 1, "maximum": 200 }
+      }
+    }
+  },
+  "$defs": {
+    "plan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["arms", "k", "weights", "hops"],
+      "properties": {
+        "arms": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["bm25", "dense", "graph"] },
+          "minItems": 1
+        },
+        "k": { "type": "integer", "minimum": 1, "maximum": 200 },
+        "weights": { "type": "array", "items": { "type": "number", "minimum": 0 }, "minItems": 1, "maxItems": 3 },
+        "hops": { "type": "integer", "minimum": 0, "maximum": 1 }
+      }
+    },
+    "class": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["plan"],
+      "properties": {
+        "plan": { "$ref": "#/$defs/plan" },
+        "examples": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Consultas representativas. Alimentam a classificacao de classe."
+        },
+        "grounding_fail_streak": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "AD-1: falhas de grounding consecutivas nesta classe. Em 2, o plano e ampliado (k sobe, denso liga, hops sobe)."
+        },
+        "graph_useful_streak": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "AD-4: turnos em que o grafo nao contribuiu. Em N, a classe passa a confiar em BM25+denso e reduce hops."
+        },
+        "notes_promoted": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "AD-3: notas que o grounding Elevated nesta classe. Alimentam o prior de M3."
+        }
+      }
+    }
+  }
+}

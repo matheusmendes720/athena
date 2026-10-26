@@ -1,0 +1,129 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/matheusmendes720/athena/contracts/turn.schema.json",
+  "title": "Turn record — camada de memória M1",
+  "description": "Um registro por turno de Athena. Append-only: um turno errado vira uma entrada nova que o corrige, nunca uma edicao. Este schema NAO valida contra um runtime real ainda (v0, 2026-10-26) — a validacao de forma vem com a W4.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["turn_id", "ts", "raw_query", "intent", "plan", "subgraph", "candidates", "grounding", "cost"],
+  "properties": {
+    "turn_id": {
+      "type": "string",
+      "pattern": "^t-[0-9]{6}$",
+      "description": "Identificador monotonico do turno."
+    },
+    "ts": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Instante do turno, ISO-8601 UTC."
+    },
+    "raw_query": {
+      "type": "string",
+      "minLength": 1,
+      "description": "A pergunta como o usuario escreveu."
+    },
+    "intent": {
+      "type": "string",
+      "enum": ["explain_with_citations", "lookup_fact", "enumerate", "compare", "explore_graph", "write_proposal", "unknown"],
+      "description": "Intencao classificada no intake. 'unknown' nao gera resposta — gera pergunta de volta."
+    },
+    "entities": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Entidades nomeadas detectadas na consulta."
+    },
+    "keyphrases": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Termos de busca lexical. Alimentam o FTS5 — sempre com OR, nunca AND."
+    },
+    "plan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["arms", "k", "weights", "hops"],
+      "properties": {
+        "arms": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["bm25", "dense", "graph"] },
+          "minItems": 1,
+          "description": "Bracos de retrieval ativos neste turno. 'dense' ausente = degrade (SH-2)."
+        },
+        "k": { "type": "integer", "minimum": 1, "maximum": 200, "description": "Top-k de candidatos por braco." },
+        "weights": {
+          "type": "array",
+          "items": { "type": "number", "minimum": 0 },
+          "minItems": 1,
+          "maxItems": 3,
+          "description": "Pesos do RRF, na ordem de 'arms'. Padrao medido: 1.0 / 1.0 / 0.5 (o grafo entra com 0.5 e so depois da primeira fusao)."
+        },
+        "hops": { "type": "integer", "minimum": 0, "maximum": 1, "description": "Saltos no grafo de wikilinks. 1 e o maximo medido: 2 explodem o ruido." },
+        "reason": { "type": "string", "description": "Por que este plano. Ajustes AD-1..AD-4 escrevem aqui." }
+      }
+    },
+    "subgraph": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["notes_reached"],
+      "properties": {
+        "seeds": { "type": "array", "items": { "type": "string" }, "description": "Notas-semente da expansao (teto 12)." },
+        "notes_reached": { "type": "integer", "minimum": 0, "description": "Notas distintas alcancadas (teto 40)." },
+        "edges_traversed": { "type": "integer", "minimum": 0 },
+        "hub_capped": { "type": "boolean", "description": "true se um teto de semente ou de total foi atingido — o grafo e hub-dominado." }
+      }
+    },
+    "candidates": {
+      "type": "array",
+      "description": "Candidatos ranqueados pela fusao. 'rank_*' sao 1-based; null = o braco nao retornou o documento.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["note", "fused"],
+        "properties": {
+          "note": { "type": "string", "minLength": 1 },
+          "chunk_id": { "type": ["integer", "null"] },
+          "rank_bm25": { "type": ["integer", "null"], "minimum": 1 },
+          "rank_dense": { "type": ["integer", "null"], "minimum": 1 },
+          "rank_graph": { "type": ["integer", "null"], "minimum": 1 },
+          "fused": { "type": "number", "description": "Score RRF. Nao e calibrado — so ordena." }
+        }
+      }
+    },
+    "answer": { "type": ["string", "null"], "description": "Resposta final. null quando o veredito de grounding impede a resposta." },
+    "citations": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Ancoras no formato 'caminho/nota.md#secao'."
+    },
+    "grounding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["verdict"],
+      "properties": {
+        "verdict": {
+          "type": "string",
+          "enum": ["grounded", "partially_grounded", "ungrounded", "needs_more_context", "stuck"],
+          "description": "'ungrounded' => a resposta nao sai. 'stuck' => o bot admite que nao achou."
+        },
+        "unsupported": { "type": "array", "items": { "type": "string" }, "description": "Frases sem chunk que as sustente." },
+        "coverage": { "type": "number", "minimum": 0, "maximum": 1, "description": "Fracao das frases com chunk de suporte." },
+        "replan_count": { "type": "integer", "minimum": 0, "description": "Vezes que AD-1 re-consultou antes de responder." }
+      }
+    },
+    "cost": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ms"],
+      "properties": {
+        "in": { "type": ["integer", "null"], "minimum": 0 },
+        "out": { "type": ["integer", "null"], "minimum": 0 },
+        "ms": { "type": "integer", "minimum": 0 },
+        "embed_calls": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "degraded": {
+      "type": "array",
+      "items": { "type": "string", "enum": ["SH-1", "SH-2", "SH-3", "SH-4"] },
+      "description": "Auto-cura acionada neste turno. A resposta ao usuario DEVE dizer que degradou."
+    }
+  }
+}
