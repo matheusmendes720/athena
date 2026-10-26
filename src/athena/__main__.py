@@ -4,6 +4,7 @@
     athena validate-contracts
     athena doctor [--json]
     athena serve
+    athena serve-http [--port 27210]   (a superficie HTTP, no tailnet)
     athena ask "<pergunta>"      (apos a W2)
 
 `doctor` e `validate-contracts` rodam em **stdlib + jsonschema**: nao importam
@@ -63,6 +64,18 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     return int(run(dry_run=args.dry_run))
 
 
+def _cmd_serve_http(args: argparse.Namespace) -> int:
+    """Sobe a superficie HTTP (o canal do celular)."""
+    import uvicorn
+
+    host = "127.0.0.1"  # nunca 0.0.0.0: a rota publica e do tailnet (CONTRACT §1)
+    port = int(getattr(args, "port", 0) or 0) or 27210
+    print(f"athena servindo em http://{host}:{port} (rota publica: /athena no tailnet)")
+    uvicorn.run("athena.service:create_app", factory=True, host=host, port=port,
+                log_level="info")
+    return 0
+
+
 def _cmd_ask(args: argparse.Namespace) -> int:
     from .planner import plan_for
     from .retrieve import retrieve
@@ -111,6 +124,10 @@ def build_parser() -> argparse.ArgumentParser:
     sv = sub.add_parser("serve", help="sobe o bot do Telegram")
     sv.add_argument("--dry-run", action="store_true")
     sv.set_defaults(func=_cmd_serve)
+
+    sh = sub.add_parser("serve-http", help="sobe a superficie HTTP (canal do celular)")
+    sh.add_argument("--port", type=int, default=27210)
+    sh.set_defaults(func=_cmd_serve_http)
 
     ak = sub.add_parser("ask", help="pergunta ao vault (apos a W2)")
     ak.add_argument("question")

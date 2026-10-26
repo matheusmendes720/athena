@@ -71,13 +71,19 @@ def run_doctor() -> int:
     return r.returncode
 
 
-def child_command() -> list[str]:
-    """O comando do servico supervisionado."""
+def child_command(surface: str = "bot") -> list[str]:
+    """O comando do servico supervisionado.
+
+    `bot`  = a superficie do Telegram (`python -m athena serve`)
+    `http` = a superficie HTTP, o canal do celular (`python -m athena serve-http`)
+    """
+    if surface == "http":
+        return [sys.executable, "-m", "athena", "serve-http"]
     return [sys.executable, "-m", "athena", "serve"]
 
 
-def supervise() -> int:
-    log("supervisor iniciado")
+def supervise(surface: str = "bot") -> int:
+    log(f"supervisor iniciado (superficie: {surface})")
     env = dict(os.environ)
     env["PYTHONPATH"] = str(SRC)
     failures = 0
@@ -95,7 +101,7 @@ def supervise() -> int:
         started = time.time()
         log("subindo o servico")
         try:
-            proc = subprocess.Popen(child_command(), env=env, cwd=str(ROOT))
+            proc = subprocess.Popen(child_command(surface), env=env, cwd=str(ROOT))
         except OSError as exc:
             log(f"falha ao subir: {type(exc).__name__}: {exc}")
             return 1
@@ -152,13 +158,15 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--check", action="store_true", help="roda o doctor e sai")
     p.add_argument("--run", action="store_true", help="supervisiona em foreground")
     p.add_argument("--install", action="store_true", help="instrucoes de instalacao")
+    p.add_argument("--surface", choices=("bot", "http"), default="bot",
+                   help="qual superficie supervisionar: o bot do Telegram ou a HTTP")
     args = p.parse_args(argv)
 
     if args.check:
         return run_doctor()
     if args.install:
         return install_task()
-    return supervise()
+    return supervise(args.surface)
 
 
 if __name__ == "__main__":
