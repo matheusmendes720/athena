@@ -177,10 +177,18 @@ def run_tool(tool: str, paths: list[str], config: str | None, repo_root: Path) -
             *paths,
         ]
     else:
+        # ⚠️ `--no-incremental`: o portão **não** pode depender de um
+        # `.mypy_cache` (que **não** é versionado). Medido 2026-11-08: com o
+        # cache de uma corrida anterior (em que o `telegram_channel` estava
+        # instalado), o mypy reportava `import-untyped` — "module is
+        # installed" — num ambiente onde o módulo **não** estava ⇒ ⇒ o
+        # veredicto dependia de um ficheiro que ninguém versiona ⇒ ⇒ o
+        # gate tem de ler o ambiente **real**, não o que ficou em cache.
         command = [
             sys.executable,
             "-m",
             "mypy",
+            "--no-incremental",
             *(["--config-file", config] if config else []),
             *paths,
         ]
