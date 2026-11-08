@@ -1,0 +1,78 @@
+# As versoes que a medicao da divida usou (2026-11-08).
+#
+# ⇒ ⇒ **Porque este ficheiro existe.** O `ruff` e o `mypy` estavam pinados,
+# ⇒ ⇒ mas as **dependencias** nao ⇒ ⇒ o `pip` resolvia o "latest" do dia ⇒ ⇒
+# ⇒ ⇒ o numero de erros do mypy dependia do dia ⇒ ⇒ o portao mudava de
+# ⇒ ⇒ veredicto entre execucoes.
+#
+# ⇒ ⇒ Isto e um **constraints file** (nao um requirements): nao instala nada
+# ⇒ ⇒ por si, so **impede** que uma dependencia suba acima da versao
+# ⇒ ⇒ medida ⇒ ⇒ o ambiente da CI e o do PC passam a ser o mesmo.
+#
+# ⇒ ⇒ Mudar uma versao aqui **obriga** a re-medir:
+# ⇒ ⇒     python ci/baseline-check.py mypy --paths src \
+# ⇒ ⇒         --config pyproject.toml --emit-fingerprint
+# ⇒ ⇒ e a reescrever `ci/baseline.json` com a data nova.
+#
+# ⚠️ `pywin32` **nao** esta aqui: e Windows-only e o `pip` da CI (Linux)
+# ⇒ ⇒ nao o instalaria ⇒ ⇒ uma constraint dele seria ruido.
+
+aiofiles==25.1.0
+aiogram==3.31.0
+aiohappyeyeballs==2.7.1
+aiohttp==3.14.5
+aiosignal==1.4.0
+annotated-doc==0.0.5
+annotated-types==0.8.0
+anyio==4.16.0
+ast_serialize==0.13.1
+attrs==26.1.0
+certifi==2026.10.23
+cffi==2.1.1
+click==8.5.1
+colorama==0.4.6
+cryptography==50.0.2
+fastapi==0.162.2
+frozenlist==1.8.0
+h11==0.16.0
+httpcore==1.0.9
+httpcore2==2.16.0
+httpx==0.28.1
+httpx2==2.16.0
+idna==3.20
+iniconfig==2.3.1
+jsonschema==4.26.0
+jsonschema-specifications==2025.9.1
+librt==0.16.0
+magic-filter==1.0.12
+mcp==2.3.0
+mcp-types==2.3.0
+multidict==7.2.1
+mypy==2.3.1
+mypy_extensions==1.2.0
+numpy==2.4.6
+opentelemetry-api==1.45.2
+packaging==26.3
+pathspec==1.1.1
+pluggy==1.7.0
+propcache==0.5.4
+pycparser==3.12
+pydantic==2.13.5
+pydantic_core==2.46.5
+Pygments==2.21.0
+PyJWT==2.15.1
+pytest==9.2.0
+pytest-asyncio==1.4.1.post1
+python-multipart==0.0.33
+RapidFuzz==3.14.6
+referencing==0.37.0
+rpds-py==2026.9.1
+ruff==0.15.16
+sse-starlette==3.7.0
+starlette==1.10.0
+truststore==0.10.5
+typing-inspection==0.4.5
+typing_extensions==4.16.0
+uvicorn==0.54.0
+websockets==17.4
+yarl==1.25.1

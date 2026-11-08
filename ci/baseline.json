@@ -1,11 +1,14 @@
 {
   "measured_at": "2026-11-08",
-  "measured_on": "PC flytwist (Windows 11), Python 3.14.7",
-  "note": "A CI corre em Python 3.11 (a versao do contentor). O numero pode diferir do medido aqui — e a diferenca e ela propria uma medicao. Quando a CI medir o numero real, este ficheiro passa a ser o canonico e a data muda.",
+  "measured_by": "python ci/baseline-check.py <tool> --paths <alvos> --emit-fingerprint",
+  "measured_on": "PC flytwist (Windows 11, Python 3.11.16) e CI (ubuntu-latest, Python 3.11.18)",
+  "note": "A CI e a **arbitra**: e o ambiente que serve. O `known` abaixo e o **maximo por chave** observado nos dois ambientes ⇒ ⇒ um ambiente com MENOS erros e uma melhoria (verde); um ambiente com MAIS e divida nova (vermelho, e o gate NOMEIA a chave). As versoes das dependencias que a medicao usou estao em `ci/constraints-ci.txt` ⇒ ⇒ o portao nao se move com o dia.",
   "tool_versions": {
     "ruff": "0.15.16",
     "mypy": "2.3.1"
   },
+  "python_version": "3.11",
+  "dependencies": "ci/constraints-ci.txt (as versoes que a medicao usou)",
   "max_errors": {
     "ruff": 40,
     "mypy": 7
@@ -14,5 +17,49 @@
     "ruff": ["src", "tests"],
     "mypy": ["src"]
   },
-  "rule": "Verde enquanto o numero nao passar do maximo. Um veredito que se move com o dia nao e um veredito: mudar a versao da ferramenta obriga a re-medir e a reescrever a data."
+  "known": {
+    "ruff": {
+      "src/athena/answer.py#RUF100": 1,
+      "src/athena/answer.py#UP035": 1,
+      "src/athena/applicability.py#SIM102": 1,
+      "src/athena/applicability.py#SIM110": 1,
+      "src/athena/applicability.py#UP035": 1,
+      "src/athena/core/contracts.py#RUF100": 1,
+      "src/athena/eval/__init__.py#F401": 1,
+      "src/athena/eval/__init__.py#RUF022": 1,
+      "src/athena/eval/cases.py#UP035": 1,
+      "src/athena/eval/cases.py#UP037": 2,
+      "src/athena/eval/hillclimb.py#F401": 1,
+      "src/athena/eval/hillclimb.py#RUF059": 1,
+      "src/athena/eval/hillclimb.py#UP035": 1,
+      "src/athena/eval/log.py#UP035": 1,
+      "src/athena/eval/measure.py#I001": 1,
+      "src/athena/eval/measure.py#RUF002": 1,
+      "src/athena/eval/measure.py#UP035": 1,
+      "src/athena/eval/metrics.py#F841": 1,
+      "src/athena/eval/metrics.py#UP035": 1,
+      "src/athena/eval/metrics.py#UP037": 5,
+      "src/athena/eval/profile.py#SIM108": 1,
+      "src/athena/eval/profile.py#UP037": 1,
+      "src/athena/feedback.py#F401": 1,
+      "src/athena/feedback.py#UP035": 1,
+      "src/athena/graph.py#UP017": 1,
+      "src/athena/grounding.py#UP035": 1,
+      "src/athena/grounding.py#UP042": 1,
+      "src/athena/health.py#UP042": 1,
+      "src/athena/planner.py#UP037": 1,
+      "src/athena/retrieve.py#B007": 1,
+      "src/athena/retrieve.py#F401": 2,
+      "src/athena/retrieve.py#I001": 1,
+      "src/athena/retrieve.py#UP035": 1,
+      "tests/test_resolve.py#PTH201": 1
+    },
+    "mypy": {
+      "src/athena/__main__.py#unused-ignore": 1,
+      "src/athena/channel.py#import-not-found": 4,
+      "src/athena/core/contracts.py#import-untyped": 1,
+      "src/athena/retrieve.py#arg-type": 1
+    }
+  },
+  "rule": "Verde enquanto nenhuma chave aparecer **mais vezes** do que aqui. Um veredito que se move com o dia nao e um veredito: mudar a versao da ferramenta ou das dependencias obriga a re-medir (`--emit-fingerprint`) e a reescrever a data."
 }

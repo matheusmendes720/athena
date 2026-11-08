@@ -34,7 +34,7 @@ jobs:
       - name: instalar
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[dev]"
+          pip install -e ".[dev]" -c ci/constraints-ci.txt
 
       # ⚠️ **O transporte partilhado** (`telegram_channel`) vive no
       # `mobile-harness` (ADR-0046 D-1) ⇒ ⇒ ele é uma **dependência
@@ -47,7 +47,7 @@ jobs:
           SUBSTRATE_TOKEN: ${{ secrets.DRIFT_CHECK_TOKEN }}
           SUBSTRATE_REF: ${{ vars.SUBSTRATE_REF || '0b2c0993d185e7489caed430304a420b688e1457' }}
         run: |
-          pip install "telegram-channel @ git+https://x-access-token:${SUBSTRATE_TOKEN}@github.com/matheusmendes720/mobile-harness.git@${SUBSTRATE_REF}#subdirectory=telegram"
+          pip install -c ci/constraints-ci.txt "telegram-channel @ git+https://x-access-token:${SUBSTRATE_TOKEN}@github.com/matheusmendes720/mobile-harness.git@${SUBSTRATE_REF}#subdirectory=telegram"
 
       - name: pytest
         run: pytest tests -q
@@ -62,15 +62,23 @@ jobs:
         with:
           python-version: "3.11"
 
-      # ⚠️ As versões são **pinadas** pelas que mediram o baseline. Um
-      # intervalo aberto resolve para o "latest" do dia da CI ⇒ o portão
-      # muda de veredicto entre execuções, e um verde de ontem não é um
-      # verde de hoje.
+      # ⚠️ As versões estão **pinadas** em `ci/constraints-ci.txt` — as
+      # ferramentas **e** as dependências. Um intervalo aberto resolve para
+      # o "latest" do dia da CI ⇒ o portão muda de veredicto entre execuções,
+      # e um verde de ontem não é um verde de hoje.
+      # ⇒ ⇒ A medição de 2026-11-08 provou-o: com o `mypy` pinado em 2.3.1,
+      # ⇒ ⇒ o mesmo código dava **21** erros no hefesto (PC) e **22** na CI
+      # ⇒ ⇒ — a diferença eram as dependências, que flutuavam.
       - name: instalar
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[dev]"
-          pip install ruff==0.15.16 mypy==2.3.1
+          pip install -e ".[dev]" -c ci/constraints-ci.txt
+
+      # ⇒ ⇒ O portão testa-se a si mesmo (o mesmo registo do gate de drift):
+      # ⇒ ⇒ um instrumento que não é testado contra o caso que vai encontrar
+      # ⇒ ⇒ é um instrumento que só funciona onde nasceu.
+      - name: o auto-teste do portão
+        run: python ci/baseline-check.py --self-test
 
       - name: ruff
         run: python ci/baseline-check.py ruff --paths src tests
