@@ -41,10 +41,12 @@ httpx==0.28.1
 httpx2==2.16.0
 idna==3.20
 iniconfig==2.3.1
+Jinja2==3.1.6
 jsonschema==4.26.0
 jsonschema-specifications==2025.9.1
 librt==0.16.0
 magic-filter==1.0.12
+MarkupSafe==3.0.4
 mcp==2.3.0
 mcp-types==2.3.0
 multidict==7.2.1
