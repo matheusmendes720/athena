@@ -12,6 +12,7 @@
 | `Dockerfile` | **uma** imagem, **um** papel. O papel é o **comando**, não o build. |
 | `compose.yml` | a `api` + os **dois volumes** (V1 lê, V2 escreve) |
 | `healthcheck.py` | o healthcheck — mede o **plano de dados**, não a superfície |
+| `preflight.sh` | o portão que **nomeia os defeitos** antes de o deploy |
 | `deploy.sh` | o deploy **versionado**, com portão de runtime e **rollback** |
 | `sync-job.sh` | o **job** (cron, não serviço): pull, rebuild condicional, backup |
 
@@ -44,9 +45,14 @@
 
 ```bash
 # 1. o token do serviço (o bearer do /v1/ask) — ficheiro, nunca env
-mkdir -p /srv/athena/secrets && chmod 700 /srv/athena/secrets
-openssl rand -hex 32 > /srv/athena/secrets/athena_service_token
-chmod 600 /srv/athena/secrets/athena_service_token
+#    ⚠️ o caminho é `/srv/athena/deploy/secrets` — o compose monta
+#    `./secrets:/run/secrets:ro` e o `./` resolve-se **contra a pasta do
+#    compose** (`deploy/`), não contra a pasta de trabalho. (O README dizia
+#    `/srv/athena/secrets` — o contentor subia sem token e as rotas
+#    autenticadas devolviam 401. Corrigido em 2026-11-08.)
+mkdir -p /srv/athena/deploy/secrets && chmod 700 /srv/athena/deploy/secrets
+openssl rand -hex 32 > /srv/athena/deploy/secrets/athena_service_token
+chmod 600 /srv/athena/deploy/secrets/athena_service_token
 
 # 2. o registo do GHCR (para o host poder puxar a imagem)
 echo "$GHCR_TOKEN" | docker login ghcr.io -u matheusmendes720 --password-stdin
@@ -54,6 +60,40 @@ echo "$GHCR_TOKEN" | docker login ghcr.io -u matheusmendes720 --password-stdin
 # 3. o deploy
 cd /srv/athena && bash deploy/deploy.sh <tag>
 ```
+
+⚠️ **O passo 1 não é opcional.** O `deploy.sh` **exige** o ficheiro do token
+(§ o portão de deploy): sem ele o contentor arrancava, o `/health` respondia
+200 e **todas** as rotas autenticadas devolviam 401 — um produto que parece
+inteiro e não é.
+
+⚠️ **O portão olha para o *volume*, não para uma pasta adivinhada.** O
+compose monta `vault:/vault:ro` — um **volume nomeado** (`athena-vault`), não
+`/srv/athena/vault`. O portão lê o caminho real com
+`docker volume inspect -f '{{.Mountpoint}}'` ⇒ mede o mesmo sítio que o
+contentor vê. (O portão anterior olhava para `/srv/athena/vault/.git`, um
+sítio que o compose nunca monta ⇒ podia passar sem medir nada.)
+
+## O preflight (o que o deploy diz antes de tentar)
+
+O `preflight.sh` é o portão que corre **antes** do SSH, e existe por causa de
+uma medição: em 2026-11-08 o secret `DEPLOY_SSH_KEY` **não existia** e o host
+**não aceitava TCP** — dois defeitos independentes — e o log dizia só
+`Connection timed out` (o sintoma de um deles). A falha levava 4 minutos a
+aparecer, e apontava para o sítio errado.
+
+Agora o portão diz os **dois**, e diz em ~16 s:
+
+```bash
+DEPLOY_SSH_KEY=... DEPLOY_HOST=... bash deploy/preflight.sh
+# ⛔ DEFEITO A — o secret DEPLOY_SSH_KEY não está definido neste repo
+# ⛔ DEFEITO B — 167.233.192.242:22 não aceita TCP (host fora do ar ou filtrado)
+# ⛔ 2 defeito(s) de preflight — o deploy não chega ao host.
+```
+
+⚠️ O preflight é um **ficheiro versionado**, não um `run:` na CI — a mesma
+lição do `deploy.sh`. E é testado: `ci/preflight-selftest.py` prova-o contra
+os dois casos (os defeitos e o caminho limpo) — um portão que só se prova
+quando falha é um portão em que ninguém confia.
 
 ⚠️ **O job de sync precisa da deploy key de leitura** (uma chave SSH de
 leitura do repo privado `notas-estudo`) — nunca um PAT por HTTPS, que fica no

@@ -24,6 +24,16 @@ DEPLOY_DIR="${DEPLOY_DIR:-/srv/athena}"
 COMPOSE="deploy/compose.yml"
 HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:27210/health}"
 WAIT_SECONDS="${WAIT_SECONDS:-90}"
+#: O volume nomeado do V1 (o clone do vault). ⚠️ O compose monta
+#: `vault:/vault:ro` — o contentor vê o **volume**, não uma pasta do host.
+#: O portão tem de olhar para o mesmo sítio que o contentor.
+VAULT_VOLUME="${VAULT_VOLUME:-athena-vault}"
+#: O token do serviço, no host. O compose monta
+#: `deploy/secrets:/run/secrets:ro` — o Docker **cria** a pasta se ela não
+#: existir, mas **não** cria o ficheiro. Sem este portão, o contentor sobe,
+#: o `/health` responde 200 e **todas as rotas autenticadas devolvem 401**:
+#: um produto que parece inteiro e não é.
+SERVICE_TOKEN_FILE="${SERVICE_TOKEN_FILE:-deploy/secrets/athena_service_token}"
 
 cd "${DEPLOY_DIR}"
 
@@ -40,6 +50,37 @@ if [ ! -d /srv/athena/vault/.git ] && [ "${SKIP_VAULT_GATE:-0}" != "1" ]; then
   echo "   (ou corre com SKIP_VAULT_GATE=1, se o serviço só vai ler)"
   exit 1
 fi
+
+# ⚠️ **O portão mede o volume, não um caminho adivinhado.** O `/srv/athena/vault`
+# que se verifies é uma pasta do host que o compose **não** monta: o
+# contentor vê o volume nomeado `${VAULT_VOLUME}`. Um portão que olha para
+# um sítio diferente do contentor pode passar sem medir nada — ou falhar
+# com um clone à mão. O `docker volume inspect` devolve o caminho **real**
+# do volume no host, que é o mesmo que o contentor vê.
+if [ "${SKIP_VAULT_GATE:-0}" != "1" ]; then
+  MOUNTPOINT="$(docker volume inspect -f '{{.Mountpoint}}' "${VAULT_VOLUME}" 2>/dev/null || true)"
+  if [ -z "${MOUNTPOINT}" ]; then
+    echo "⛔ o volume '${VAULT_VOLUME}' não existe — o job de sync ainda não o criou"
+    exit 1
+  fi
+  if [ ! -d "${MOUNTPOINT}/.git" ]; then
+    echo "⛔ o volume '${VAULT_VOLUME}' não tem um clone do vault (.git em falta em ${MOUNTPOINT})"
+    echo "   (o job de sync tem de correr ANTES do deploy)"
+    exit 1
+  fi
+  echo "→ V1 presente no volume ${VAULT_VOLUME} (${MOUNTPOINT})"
+fi
+
+# ⚠️ **O token também é runtime.** Se o token faltar, o contentor arranca,
+# responde `/health` 200 e recusa tudo o que exija autenticação — o
+# sintoma "parece que funciona" que o repo trata como o pior caso.
+if [ ! -s "${SERVICE_TOKEN_FILE}" ]; then
+  echo "⛔ falta o token do serviço em ${DEPLOY_DIR}/${SERVICE_TOKEN_FILE}"
+  echo "   (o compose monta a pasta mas não o ficheiro — sem ele as rotas"
+  echo "   autenticadas devolvem 401 e o serviço parece saudavel)"
+  exit 1
+fi
+echo "→ token do serviço presente"
 
 # ------------------------------------------------- 1. a tag de rollback
 # Guarda-se **antes** de mudar: depois do `up` já não se sabe o que estava a

@@ -78,13 +78,25 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
-      - name: preparar a chave SSH
+      # ⚠️ **O preflight é um ficheiro versionado, não um `run:` na CI.**
+      #
+      # Medido em 2026-11-08: o secret `DEPLOY_SSH_KEY` **não existia** e o
+      # host **não aceitava TCP** — dois defeitos independentes — e o log
+      # dizia só `ssh: connect to host … Connection timed out`, que é o
+      # *sintoma* de um deles, não o defeito. O passo escrevia uma chave
+      # **vazia** e passava (o `printf` de `""` é um sucesso). Um portão que
+      # reporta a causa errada é pior do que um portão calado: ocupa o tempo
+      # de quem lê e aponta para o sítio errado.
+      #
+      # ⇒ O portão vive em `deploy/preflight.sh` (versionado, testável) e o
+      # ⇒ `ci/preflight-selftest.py` prova-o contra os dois casos.
+      - name: preflight — nomear os defeitos antes de os sofrer
         env:
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-        run: |
-          install -m 700 -d ~/.ssh
-          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+        run: bash deploy/preflight.sh
 
       - name: o portão de deploy (o script versionado corre no host)
         env:
@@ -123,8 +135,18 @@ jobs:
           HOST="${DEPLOY_HOST:-167.233.192.242}"
           PORT="${DEPLOY_PORT:-22}"
           USER_NAME="${DEPLOY_USER:-root}"
-          ssh -i ~/.ssh/deploy_key -p "${PORT}" \
-              -o StrictHostKeyChecking=accept-new \
+          # ⚠️ **O veredito distingue as duas causas.** "não respondeu" pode ser
+          # o host fora do ar OU o serviço a falhar — a mesma mensagem para
+          # causas diferentes é a falha silenciosa que o repo proíbe.
+          if ! timeout 15 bash -c "cat < /dev/null > /dev/tcp/${HOST}/${PORT}" 2>/dev/null; then
+            echo "⛔ ${HOST}:${PORT} não responde — o veredito não é medível (o host não está alcançável)"
+            exit 1
+          fi
+          if ! timeout 40 ssh -i ~/.ssh/deploy_key -p "${PORT}" \
+              -o StrictHostKeyChecking=accept-new -o BatchMode=yes \
+              -o ConnectTimeout=15 \
               "${USER_NAME}@${HOST}" \
-              "curl -fsS http://127.0.0.1:27210/health" || {
-                echo "⛔ o healthcheck não respondeu — o serviço não está a servir"; exit 1; }
+              "curl -fsS --max-time 20 http://127.0.0.1:27210/health"; then
+            echo "⛔ o host responde, mas o healthcheck não devolveu 2xx — o serviço não está a servir"
+            exit 1
+          fi

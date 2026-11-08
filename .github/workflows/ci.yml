@@ -117,3 +117,31 @@ jobs:
       # ficheiro é barato e apanha o erro antes.
       - name: docker compose config
         run: docker compose -f deploy/compose.yml config --quiet
+
+  preflight:
+    name: O portão de deploy — o preflight prova-se a si mesmo
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      # ⚠️ **O mesmo registo do gate de dívida e do gate de drift.** O
+      # preflight é um portão que decide se o deploy avança — e um portão que
+      # só se prova quando falha é um portão em que ninguém confia.
+      #
+      # ⚠️ **O que o teste reprova** (medido em 2026-11-08, run
+      # `42505230126`): o preflight antigo escrevia uma chave **vazia** e
+      # passava; a falha só aparecia 4 minutos depois, como "Connection timed
+      # out" — o sintoma de outro defeito. O teste exige que o portão
+      # **nomeie** os dois defeitos e **falhe cedo**.
+      - name: o auto-teste do preflight
+        run: python ci/preflight-selftest.py
+
+      # O `deploy.sh` e o `preflight.sh` são **bash que corre no host**: a
+      # sintaxe é verificada aqui, e não só quando o contentor já está em
+      # produção e o `deploy.sh` já falhou a meio.
+      - name: a sintaxe dos scripts do deploy
+        run: bash -n deploy/deploy.sh && bash -n deploy/preflight.sh
