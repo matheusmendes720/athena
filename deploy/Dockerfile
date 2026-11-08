@@ -47,11 +47,11 @@ RUN apt-get update \
 # muda e a lista não, a imagem instala um mundo diferente do que o repo
 # declara — e "instalado" não é prova de nada. O `tomllib` é do Python 3.11,
 # que é a versão do contentor.
-COPY pyproject.toml README.md /tmp/app/
+COPY pyproject.toml README.md ci/constraints-ci.txt /tmp/app/
 RUN python -c "import pathlib, tomllib; \
 d = tomllib.loads(pathlib.Path('/tmp/app/pyproject.toml').read_text(encoding='utf-8')); \
 pathlib.Path('/tmp/app/requirements.txt').write_text('\n'.join(d['project']['dependencies']), encoding='utf-8')" \
- && pip install --no-cache-dir -r /tmp/app/requirements.txt
+ && pip install --no-cache-dir -c /tmp/app/constraints-ci.txt -r /tmp/app/requirements.txt
 
 # O código. ⚠️ o `pyproject` empacota o motor e os contratos
 # (`force-include`), e o `core/paths.py` resolve **a fonte primeiro, o pacote
@@ -62,6 +62,12 @@ COPY retrieval/ /app/retrieval/
 COPY eval/ /app/eval/
 COPY deploy/healthcheck.py /app/deploy/healthcheck.py
 COPY README.md /app/README.md
+
+# ⚠️ O `pyproject.toml` tem de estar **também** em `/app`: o `pip install .`
+# ⚠️ abaixo corre no workdir ⇒ ⇒ sem ele aqui, o build morre com
+# ⚠️ `Directory '.' is not installable. Neither 'setup.py' nor
+# ⚠️ 'pyproject.toml' found`. Medido 2026-11-08 na CI (run `42504250765`).
+COPY pyproject.toml /app/pyproject.toml
 
 # `--no-deps`: as dependências já vêm da camada de cima, pelo manifesto.
 RUN pip install --no-cache-dir --no-deps .
