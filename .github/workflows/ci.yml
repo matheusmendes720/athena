@@ -36,6 +36,19 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
 
+      # ⚠️ **O transporte partilhado** (`telegram_channel`) vive no
+      # `mobile-harness` (ADR-0046 D-1) ⇒ ⇒ ele é uma **dependência
+      # versionada**, instalada do substrato **pinado**.
+      # ⚠️ **Só no job do pytest**: o `mypy` foi medido **sem** o
+      # `telegram_channel` ⇒ instalá-lo aqui mudaria o número e tornaria a
+      # base uma mentira.
+      - name: o transporte partilhado (pinado)
+        env:
+          SUBSTRATE_TOKEN: ${{ secrets.DRIFT_CHECK_TOKEN }}
+          SUBSTRATE_REF: ${{ vars.SUBSTRATE_REF || '0b2c0993d185e7489caed430304a420b688e1457' }}
+        run: |
+          pip install "telegram-channel @ git+https://x-access-token:${SUBSTRATE_TOKEN}@github.com/matheusmendes720/mobile-harness.git@${SUBSTRATE_REF}#subdirectory=telegram"
+
       - name: pytest
         run: pytest tests -q
 

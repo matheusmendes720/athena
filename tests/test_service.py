@@ -73,6 +73,18 @@ def test_ask_devolve_envelope(client):
 
 def test_ask_sintetiza_com_grounding(client, monkeypatch):
     """A mesma sintese do Telegram: resposta citada e fundamentada."""
+    from athena.core import paths
+
+    # ⚠️ O grounding é **mecânico**: confere que o id citado existe nos
+    # trechos recuperados ⇒ ⇒ sem o índice **derivado** (a CI, um clone
+    # novo) não há trechos ⇒ o grounding não tem o que sustentar ⇒ ⇒ o
+    # teste **salta**, como os seus irmãos. ⇒ o índice é derivado e vive
+    # no volume 2, não no git ⇒ um repo novo não o tem ⇒ e o teste
+    # vermelho por falta de dado **não** é o teste a falhar (medido
+    # 2026-11-08 na primeira CI do repo de produto).
+    if not paths.index_path().exists():
+        pytest.skip("indice ausente (derivado, fora do git) — o grounding nao tem trechos")
+
     import athena.llm as llm
 
     def fake_chat(prompt: str, system: str | None = None, **kwargs):
