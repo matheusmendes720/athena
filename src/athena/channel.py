@@ -17,7 +17,6 @@ entra no vault sem o dono apertar "Aprovar" (SPEC-07 da Athena).
 from __future__ import annotations
 
 import re
-import time
 from pathlib import Path
 from typing import Any
 
@@ -26,10 +25,8 @@ from telegram_channel.bot import Button, Reply
 from telegram_channel.context import Context
 from telegram_channel.render import excerpt
 
-from . import answer as answer_mod
+from . import pipeline
 from .core import paths
-from .planner import plan_for
-from .retrieve import retrieve
 
 
 async def ask(ctx: Context, args: str) -> Reply:
@@ -38,28 +35,37 @@ async def ask(ctx: Context, args: str) -> Reply:
     if not question:
         return Reply(text="Uso: `/ask <pergunta>`")
 
-    started = time.perf_counter()
-    plan = plan_for(question, {})
-    result = retrieve(question, plan)
+    # A MESMA pipeline das duas superficies (ADR-0039 D1): intake -> plan ->
+    # retrieve -> sintese -> grounding -> journal. O Telegram **adapta o
+    # formato**; nao orquestra.
+    out = pipeline.run(question)
     session = ctx.session
     session.turns += 1
     session.last_question = question
-    session.degraded = list(result.degraded)
+    session.degraded = list(out.turn.degraded)
 
-    if not result.candidates:
+    if not out.answer.passages:
         return Reply(text=(
             "Não achei nada no vault para essa pergunta.\n"
-            f"_degradado: {', '.join(result.degraded) or 'nenhum'}_"
+            f"_degradado: {', '.join(out.turn.degraded) or 'nenhum'}_"
         ))
 
-    passages = answer_mod.passages(result.candidates)
+    passages = out.answer.passages
     session.last_candidates = [p.as_dict() for p in passages]
-    session.last_ranks = [{"id": p.id, "note": p.note, "fused": p.fused,
-                           "graph": p.from_graph} for p in passages]
+    # o rank de cada braco vem do **turno** — o mesmo registo que o journal
+    # gravou (o /why e o gate leem a mesma fonte).
+    _ranks = out.turn.candidates[: len(passages)]
+    session.last_ranks = [
+        {"id": p.id, "note": p.note, "fused": p.fused, "graph": p.from_graph,
+         "rank_bm25": c.get("rank_bm25"), "rank_dense": c.get("rank_dense"),
+         "rank_graph": c.get("rank_graph")}
+        for p, c in zip(passages, _ranks, strict=True)
+    ]
+    # o turno completo — o `/why` le o MESMO registo que o journal gravou
+    session.extra["last_turn"] = out.turn.to_dict()
 
-    # a sintese e o grounding moram em `athena.answer` — a MESMA regra do HTTP
-    res = answer_mod.answer(question, passages, degraded=result.degraded)
-    total_ms = (time.perf_counter() - started) * 1000
+    res = out.answer
+    total_ms = float(out.turn.cost.get("ms") or 0)
     session.last_latency_ms = total_ms
     session.degraded = list(res.degraded)
 
@@ -93,6 +99,10 @@ async def ask(ctx: Context, args: str) -> Reply:
                             {"question": question, "ns": "athena", "grounded": ok})
 
     header = "" if ok else "\n\n⚠️ _a resposta cita ids que não vieram dos trechos — tratando como não fundamentada_"
+    if not out.written:
+        # o journal e best-effort: a resposta sai, mas o TURNO nao ficou
+        # registado — e isso diz-se (ADR-0040 D9).
+        header += f"\n\n⚠️ _turno não registado no journal: {out.write_error or 'erro desconhecido'}_"
     body = f"{answer_text}{header}\n\n**Fontes**\n" + "\n".join(
         f"`[{p.id}]` {p.note}" for p in sources
     )
@@ -120,16 +130,50 @@ async def ask(ctx: Context, args: str) -> Reply:
 
 
 async def why(ctx: Context, args: str) -> Reply:
-    """`/why` — o rank de cada braco na ultima recuperacao."""
-    session = ctx.session
-    if not session.last_ranks:
+    """`/why` — o turno inteiro: o plano, o rank de cada braco e o veredito.
+
+    Le o **mesmo** registo que o journal gravou (nao uma copia em memoria):
+    o que o dono ve e o que o gate prova.
+    """
+    turn = ctx.session.extra.get("last_turn")
+    if not turn:
         return Reply(text="Ainda não houve busca nesta sessão. Use `/ask <pergunta>`.")
-    linhas = []
-    for i, r in enumerate(session.last_ranks, start=1):
-        bracos = "bm25+grafo" if r["graph"] else "bm25"
-        linhas.append(f"{i}. `{r['note']}` — {r['fused']:.5f} ({bracos})")
-    return Reply(text=("**Por que estas notas apareceram**\n" + "\n".join(linhas)
-                       + "\n\n_RRF funde o rank dos braços; `score` do servidor MCP é `null`._"))
+
+    plan = turn.get("plan") or {}
+    grafo = turn.get("grounding") or {}
+    sub = turn.get("subgraph") or {}
+
+    linhas = [
+        f"**turno** `{turn.get('turn_id')}` · intent `{turn.get('intent')}`",
+        f"**plano** arms: {'+'.join(plan.get('arms') or [])} · k: {plan.get('k')}"
+        f" · pesos: {', '.join(str(w) for w in (plan.get('weights') or []))}"
+        f" · saltos: {plan.get('hops')}",
+        f"**grafo** {sub.get('notes_reached', 0)} nota(s) alcançada(s) ·"
+        f" {sub.get('edges_traversed', 0)} aresta(s) percorrida(s)"
+        + (" · ⚠️ teto atingido" if sub.get("hub_capped") else ""),
+        f"**grounding** `{grafo.get('verdict')}` (nível `{grafo.get('level')}`)"
+        f" · cobertura {grafo.get('coverage')}",
+    ]
+
+    cands = turn.get("candidates") or []
+    if cands:
+        linhas.append("")
+        linhas.append("**candidatos** (rank por braco)")
+        for i, c in enumerate(cands[:6], start=1):
+            bracos = [f"{arm}#{c.get(f'rank_{arm}')}"
+                      for arm in ("bm25", "dense", "graph") if c.get(f"rank_{arm}")]
+            score = float(c.get("fused") or 0.0)
+            linhas.append(f"{i}. `{c.get('note')}` — {score:.5f}"
+                          f" ({', '.join(bracos) or 'sem braco'})")
+
+    hashes = [e for e in (turn.get("evidence") or []) if e.get("evidence_hash")]
+    if hashes:
+        linhas.append("")
+        linhas.append("**versão lida** (sha256 do trecho)")
+        for e in hashes[:6]:
+            linhas.append(f"- `{e.get('anchor')}` · `{e.get('evidence_hash')}`")
+
+    return Reply(text="\n".join(linhas))
 
 
 async def sources(ctx: Context, args: str) -> Reply:

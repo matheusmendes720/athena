@@ -13,30 +13,51 @@ from __future__ import annotations
 
 import json
 import os
-import time
+import re
 from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 
+def _now_iso() -> str:
+    """O instante do turno em ISO-8601 UTC — o que o `turn.schema.json` exige."""
+    return datetime.now(UTC).isoformat()
+
+
 @dataclass
 class Turn:
-    """M1 — o registro de um turno."""
+    """M1 — o registro de um turno.
+
+    Os defaults sao **validos por construcao**: o schema exige `plan` com 4
+    campos, `subgraph.notes_reached`, `grounding.verdict` **e** `grounding.level`,
+    e `cost.ms` — um `Turn()` vazio nao pode violar o proprio contrato.
+    """
 
     turn_id: str
     raw_query: str
     intent: str = "unknown"
     entities: list[str] = field(default_factory=list)
     keyphrases: list[str] = field(default_factory=list)
-    plan: dict[str, Any] = field(default_factory=dict)
-    subgraph: dict[str, Any] = field(default_factory=dict)
+    plan: dict[str, Any] = field(
+        default_factory=lambda: {"arms": ["bm25"], "k": 20, "weights": [1.0], "hops": 1}
+    )
+    subgraph: dict[str, Any] = field(default_factory=lambda: {"notes_reached": 0})
     candidates: list[dict[str, Any]] = field(default_factory=list)
     answer: str | None = None
     citations: list[str] = field(default_factory=list)
-    grounding: dict[str, Any] = field(default_factory=dict)
-    cost: dict[str, Any] = field(default_factory=dict)
+    evidence: list[dict[str, Any]] = field(default_factory=list)
+    grounding: dict[str, Any] = field(
+        default_factory=lambda: {"verdict": "ungrounded", "level": "mechanical"}
+    )
+    cost: dict[str, Any] = field(default_factory=lambda: {"ms": 0})
     degraded: list[str] = field(default_factory=list)
-    ts: float = field(default_factory=time.time)
+    healing: list[str] = field(default_factory=list)
+    ts: str = field(default_factory=_now_iso)
+
+    def to_dict(self) -> dict[str, Any]:
+        """O turno como o schema o ve."""
+        return asdict(self)
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), ensure_ascii=False, sort_keys=True)
@@ -49,11 +70,33 @@ class TurnsJournal:
         self.path = path
 
     def append(self, turn: Turn) -> None:
+        """Grava um turno. **Levanta** se nao conseguir — quem chama decide
+        se a falha impede a resposta (a resposta NUNCA e impedida)."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.path.open("a", encoding="utf-8") as fh:
             fh.write(turn.to_json() + "\n")
             fh.flush()
             os.fsync(fh.fileno())
+
+    def count(self) -> int:
+        """Quantos turnos ja foram gravados (o `turn_id` seguinte sai daqui)."""
+        if not self.path.exists():
+            return 0
+        return sum(1 for line in self.path.read_text(encoding="utf-8").splitlines() if line.strip())
+
+    def next_turn_id(self) -> str:
+        """O id do proximo turno — monotonico **por journal** (nao global).
+
+        E o **maior** id ja gravado + 1, nao a contagem: assim uma purga ou um
+        corte no ficheiro nao faz o contador recuar nem reusar um id.
+        """
+        maior = 0
+        if self.path.exists():
+            for line in self.path.read_text(encoding="utf-8").splitlines():
+                m = re.search(r'"turn_id"\s*:\s*"t-(\d+)"', line)
+                if m:
+                    maior = max(maior, int(m.group(1)))
+        return f"t-{maior + 1:06d}"
 
     def read_all(self) -> list[Turn]:
         if not self.path.exists():

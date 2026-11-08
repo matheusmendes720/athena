@@ -1,0 +1,36 @@
+# ── line endings: o bash nao sobrevive a CRLF ────────────────────────────
+# Mesmas regras do `mobile-harness` (o repo substrato), trazidas para a raiz
+# porque o produto **mudou de repo** e o `.gitattributes` nao viaja com o
+# ficheiro — viaja com o **repo**.
+#
+# O `\` de continuacao de linha vira `\` + CR, o bash engole o CR e as aspas
+# ficam desbalanceadas (sintoma medido em 2026-10-22 no `81-lsp-loop.sh`).
+#
+# E o sha256 do contrato e o do **conteúdo normalizado** — o gate de drift
+# normaliza CRLF→LF de propósito (o CRLF é plataforma, não contrato).
+*.sh   text eol=lf
+*.lua  text eol=lf
+*.bash text eol=lf
+*.ps1  text eol=crlf
+*.bat  text eol=crlf
+*.cmd  text eol=crlf
+
+# conteúdo textual: LF, para diff e para o sha256 ser estável
+*.md   text eol=lf
+*.json text eol=lf
+*.jsonc text eol=lf
+*.toml text eol=lf
+*.yml  text eol=lf
+*.yaml text eol=lf
+*.py   text eol=lf
+*.ts   text eol=lf
+
+# dotfiles de configuração SEM extensão
+.gitignore   text eol=lf
+.gitattributes text eol=lf
+.gitconfig   text eol=lf
+
+# binários: nunca tocar
+*.ttf  binary
+*.png  binary
+*.jpeg binary

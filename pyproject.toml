@@ -19,6 +19,10 @@ dependencies = [
   "numpy>=1.26",
   "rapidfuzz>=3.9",
   "mcp>=1.2",
+  # ADR-0044 C-1: o `/v1/ws` e o mesmo app FastAPI/uvicorn, mas o servidor WS
+  # precisa de `websockets` — e a dependencia nao estava declarada ⇒ num
+  # contentor limpo o WS nao sobe. Declarada em 2026-11-08 (dia zero da VPS).
+  "websockets>=12",
 ]
 
 [project.optional-dependencies]
@@ -34,6 +38,17 @@ athena = "athena.__main__:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/athena"]
+
+# ⚠️ O **wheel tem de ter a mesma forma que a arvore** (medido 2026-11-04):
+# sem isto, o artefacto nao levava o contrato nem o motor ⇒
+# `validate_turn_instance` devolvia *"arquivo ausente"* ⇒ **nenhum turno era
+# gravado** e o motor nem existia. ⇒ `force-include` (o `pyproject` empacota-os
+# dentro do pacote, e o `core/paths.py` resolve a fonte primeiro, o pacote depois).
+# ⚠️ so o **motor** (1 ficheiro) — o `index.sqlite` (112 MB) e estado, nao versao.
+[tool.hatch.build.targets.wheel.force-include]
+"contracts" = "athena/contracts"
+"retrieval/vaultsearch.py" = "athena/retrieval/vaultsearch.py"
+"eval/cases.jsonl" = "athena/eval/cases.jsonl"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

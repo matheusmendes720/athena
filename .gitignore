@@ -1,4 +1,4 @@
-# segredos — nunca no repo
+# ── segredos — nunca no repo ─────────────────────────────────────────────
 .env
 .env.*
 *.env
@@ -10,7 +10,7 @@ secrets.env
 *_token
 *_token.*
 
-# índice e memória (derivados — reconstruíveis)
+# ── índice e memória (derivados — reconstruíveis) ─────────────────────────
 index.sqlite
 index.sqlite-*
 retrieval/index.sqlite
@@ -22,13 +22,20 @@ memory/policy.json
 memory/feedback.jsonl
 config/feedback-features.json
 
-# runtime
+# ── runtime ──────────────────────────────────────────────────────────────
 logs/
 *.log
+*.err
+*.out
+*.mod-test*
 sessions/
 transcripts/
 
-# python
+# o estado local do harness (`.pi/`) nao e codigo de produto — e o runtime
+# do agente, e o repo nao o versiona (a ADR-0029 põe o harness fora do repo)
+.pi/
+
+# ── python ───────────────────────────────────────────────────────────────
 __pycache__/
 *.py[cod]
 .venv/
@@ -40,7 +47,7 @@ venv/
 dist/
 build/
 
-# editor / SO
+# ── editor / SO ──────────────────────────────────────────────────────────
 .vscode/
 .idea/
 .DS_Store

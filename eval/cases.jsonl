@@ -1,0 +1,46 @@
+# Conjunto dourado da Athena (FASE 2 / REQ-AT-EVAL-01)
+#
+# O REQ-AT-EVAL-01 pede >= 30 perguntas anotadas a mao. Este arquivo e a
+# SEMENTE: 21 casos em 2 pastas, com o rotulo conferido por leitura da nota.
+# O resto depende do dono: o harness mede o que esta aqui, e um conjunto
+# pequeno mede pouco.
+#
+# ⚠️ MEDIDO 2026-10-26: com 14 casos (uma pasta so) a linha de base foi
+# recall@20 = 0,3571. Uma pasta so mede A PASTA, nao o motor. Por isso a
+# semente cobre duas — e por isso o REQ pede >= 30.
+#
+# COMO ANOTAR (o que ja esta decidido, para nao decidir duas vezes):
+#   - o rotulo e o CAMINHO DA NOTA, relativo a raiz do vault, com "/" e
+#     sem "./" — e o mesmo caminho que `notes.path` guarda no indice;
+#   - uma nota e relevante se ela RESPONDE a pergunta, nao se ela fala do
+#     assunto: "quais sao as 8 familias" e respondida pelo indice de
+#     familias, nao pelo documento que as menciona;
+#   - a pergunta se escreve como o DONO perguntaria — inclusive com o
+#     "e" de conjuncao. Nao se afina a pergunta para agradar o ranker:
+#     isso e overfit, e o harness nao existe para isso;
+#   - `relevant_chunk_ids` e opcional e serve so para medir finura.
+#
+# O que o harness faz com este arquivo: `athena eval cases` valida,
+# `athena eval measure` mede, `athena eval climb` sobe os parametros por
+# dominancia. Sem este arquivo, nao ha numero — so intencao.
+{"id": "q001", "query": "quantas familias de stacks de loop engineering existem e o que as diferencia", "relevant_paths": ["3_indice/harness_engineering/meta-analysis-loop-engineering-stacks.md"], "tags": ["harness"]}
+{"id": "q002", "query": "quais sao os tres eixos ortogonais que separam as familias de loop engineering", "relevant_paths": ["3_indice/harness_engineering/meta-analysis-loop-engineering-stacks.md"], "tags": ["harness"]}
+{"id": "q003", "query": "quais sao as quatro invariantes compartilhadas por todos os frameworks de loop engineering", "relevant_paths": ["3_indice/harness_engineering/meta-analysis-loop-engineering-stacks.md"], "tags": ["harness"]}
+{"id": "q004", "query": "quais sao os cinco riscos que toda stack de loop precisa mitigar", "relevant_paths": ["3_indice/harness_engineering/meta-analysis-loop-engineering-stacks.md"], "tags": ["harness", "risco"]}
+{"id": "q005", "query": "quando o Karpathy loop funciona e quando ele nao escala para multi-feature", "relevant_paths": ["3_indice/harness_engineering/meta-analysis-loop-engineering-stacks.md"], "tags": ["harness"]}
+{"id": "q006", "query": "o que e o padrao dynamic workflows da Anthropic, em uma frase", "relevant_paths": ["3_indice/harness_engineering/deep-dive-dynamic-workflows.md"], "tags": ["workflow"]}
+{"id": "q007", "query": "quais sao os nos do grafo do dynamic workflow e o que cada um produz", "relevant_paths": ["3_indice/harness_engineering/deep-dive-dynamic-workflows.md"], "tags": ["workflow"]}
+{"id": "q008", "query": "por que o workflow spec e um documento Markdown e o que ele contem", "relevant_paths": ["3_indice/harness_engineering/deep-dive-dynamic-workflows.md"], "tags": ["workflow"]}
+{"id": "q009", "query": "quais sao as diferencas entre o global evaluator e o verificador por sub-agente", "relevant_paths": ["3_indice/harness_engineering/deep-dive-dynamic-workflows.md"], "tags": ["workflow", "verificacao"]}
+{"id": "q010", "query": "qual e o tripulo formal de uma agent skill, com o significado de cada parte", "relevant_paths": ["3_indice/harness_engineering/Mastery_of_Agentic_Skills_A_Comprehensive_Guide_to_AI_Procedural_Intelligence.md"], "tags": ["skills"]}
+{"id": "q011", "query": "quais sao as quatro familias de aquisicao de skills de agente", "relevant_paths": ["3_indice/harness_engineering/Mastery_of_Agentic_Skills_A_Comprehensive_Guide_to_AI_Procedural_Intelligence.md"], "tags": ["skills"]}
+{"id": "q012", "query": "quais sao as seis dimensoes de design de um harness", "relevant_paths": ["3_indice/harness_engineering/Mastery_of_Agentic_Skills_A_Comprehensive_Guide_to_AI_Procedural_Intelligence.md"], "tags": ["harness"]}
+{"id": "q013", "query": "o que e o fallacy of semantic similarity na selecao de skills e o que a selecao precisa considerar", "relevant_paths": ["3_indice/harness_engineering/Mastery_of_Agentic_Skills_A_Comprehensive_Guide_to_AI_Procedural_Intelligence.md"], "tags": ["skills", "retrieval"]}
+{"id": "q014", "query": "quais sao as diferencas entre MCP e A2A", "relevant_paths": ["3_indice/harness_engineering/Mastery_of_Agentic_Skills_A_Comprehensive_Guide_to_AI_Procedural_Intelligence.md"], "tags": ["protocolo"]}
+{"id": "q015", "query": "quantas sao as camadas de qualidade de um RAG e o que cada uma mede", "relevant_paths": ["3_indice/agentic_design-patterns/agentic-rag/data_contracts/10_evaluation.md"], "tags": ["rag", "eval"]}
+{"id": "q016", "query": "quais sao os alvos das metricas de recuperacao recall MRR e hit rate", "relevant_paths": ["3_indice/agentic_design-patterns/agentic-rag/data_contracts/10_evaluation.md"], "tags": ["rag", "eval"]}
+{"id": "q017", "query": "como o RAGAS calcula o faithfulness de uma resposta", "relevant_paths": ["3_indice/agentic_design-patterns/agentic-rag/data_contracts/10_evaluation.md"], "tags": ["rag", "eval"]}
+{"id": "q018", "query": "quais sao as camadas do bolo de recuperacao, do embedding ate a geracao", "relevant_paths": ["3_indice/agentic_design-patterns/agentic-rag/data_contracts/01_master_index.md"], "tags": ["rag", "camadas"]}
+{"id": "q019", "query": "qual e a regra de nunca ajustar uma camada mais alta antes de esgotar a mais baixa", "relevant_paths": ["3_indice/agentic_design-patterns/agentic-rag/data_contracts/01_master_index.md"], "tags": ["rag", "camadas"]}
+{"id": "q020", "query": "quais sao os tres numeros que todo parametro precisa ter", "relevant_paths": ["3_indice/agentic_design-patterns/agentic-rag/data_contracts/01_master_index.md"], "tags": ["rag", "tuning"]}
+{"id": "q021", "query": "quais sao o default e a faixa de busca do BM25 k1 e do RRF k", "relevant_paths": ["3_indice/agentic_design-patterns/agentic-rag/data_contracts/01_master_index.md"], "tags": ["rag", "tuning"]}

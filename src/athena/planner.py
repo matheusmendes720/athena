@@ -54,7 +54,31 @@ ADAPT_RULES = {
 def plan_for(query, policy: dict[str, Any]) -> Plan:
     """Monta o plano a partir da politica M2 e do ajuste de adaptacao.
 
-    TODO(SPEC-02): ligacao real com o arquivo policy.json e com o
-    `grounding_fail_streak` de cada classe.
+    A politica **agora e lida**: o `default_plan` dela decide os bracos, o k,
+    os pesos e os saltos. Sem politica (ou sem `default_plan`), o plano e o
+    padrao medido — os tres bracos, `k=20`, pesos `1.0/1.0/0.5`, 1 salto.
+
+    ⚠️ `TODO(SPEC-02)`: o **ajuste** de adaptacao (AD-1..AD-4) continua sendo
+    prosa — as regras em `ADAPT_RULES` ainda nao sao executaveis, e o
+    `grounding_fail_streak` de cada classe ainda nao tem escritor. O que o
+    plano ja garante e que os pesos e os bracos **andam juntos** (o `without`
+    tira um de cada).
     """
-    return Plan(reason="plano padrao")
+    dp = (policy or {}).get("default_plan") or {}
+
+    arms = tuple(dp.get("arms") or ("bm25", "dense", "graph"))
+    weights = list(dp.get("weights") or [])
+    if len(weights) != len(arms):
+        weights = [1.0] * len(arms)
+
+    hops = dp.get("hops")
+    hops = 1 if hops is None else max(0, min(1, int(hops)))
+    k = int(dp.get("k") or 0) or 20
+
+    return Plan(
+        arms=arms,
+        k=k,
+        weights=tuple(float(w) for w in weights),
+        hops=hops,
+        reason="politica: default_plan" if dp else "plano padrao",
+    )

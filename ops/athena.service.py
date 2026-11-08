@@ -86,10 +86,11 @@ def supervise(surface: str = "bot") -> int:
     log(f"supervisor iniciado (superficie: {surface})")
     env = dict(os.environ)
     env["PYTHONPATH"] = str(SRC)
-    # o cliente do modelo (MiniMax) mora no escopo do canal
-    telegram_src = ROOT.parent / "telegram" / "src"
-    if telegram_src.exists():
-        env["PYTHONPATH"] = f"{SRC}{os.pathsep}{telegram_src}"
+    # ⚠️ **O escopo do canal ja nao entra no PYTHONPATH** (medido 2026-11-04):
+    # o cliente do modelo passou para dentro do pacote da Athena
+    # (`athena/src/athena/llm.py`) ⇒ o nucleo do produto nao depende do
+    # transporte e o `wheel` leva-o. ⇒ (o canal continua a carregar as *apps*
+    # por `PYTHONPATH` — essa e a direcao certa: o transporte chama o produto.)
     failures = 0
     stopping = False
 

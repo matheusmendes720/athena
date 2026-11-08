@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "gate": {
+    "name": "contract-drift-check",
+    "version": "1.0.0",
+    "sha256": "21954728fa1db2ae84c877be383759d5cbca21851bd8542e97e9f946e9fb32e1"
+  },
+  "source": {
+    "repo": "matheusmendes720/mobile-harness",
+    "ref": "0b2c0993d185e7489caed430304a420b688e1457",
+    "branch": "main"
+  },
+  "files": [
+    {
+      "local": "contracts/vendor/CONTRACT.md",
+      "source_path": "docs/app-foundation/CONTRACT.md",
+      "sha256": "663a34f9d5b357ef072973f79f0ba9b327e0a5c97bf4e587bfa1cf3505d41142",
+      "bytes": 13764,
+      "lines": 164
+    },
+    {
+      "local": "contracts/vendor/product.md",
+      "source_path": "product.md",
+      "sha256": "4964da6d36a1dcb0ba325ddf6a62a5335dadd8fb6ee3feea4acdc348620e7d74",
+      "bytes": 27865,
+      "lines": 438
+    }
+  ]
+}

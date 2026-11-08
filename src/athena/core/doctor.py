@@ -154,7 +154,7 @@ def check_vault() -> Check:
 
 def check_motor() -> Check:
     """O motor de retrieval promovido (W2)."""
-    motor = paths.retrieval_dir() / "vaultsearch.py"
+    motor = paths.motor_path()
     if not motor.exists():
         return Check(
             "retrieval.motor",

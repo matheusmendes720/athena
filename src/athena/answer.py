@@ -49,10 +49,22 @@ class Passage:
     snippet: str
     fused: float = 0.0
     from_graph: bool = False
+    heading: str = ""
+    #: a secao **resolvida** (o `heading` cru e vazio no frontmatter/preambulo).
+    #: ⚠️ **nao vai para o `as_dict()`** — o envelope nao muda de forma.
+    section: str = ""
+    evidence_hash: str = ""
+
+    @property
+    def anchor(self) -> str:
+        """A ancora do contrato: `caminho#secao`."""
+        secao = self.section or self.heading
+        return f"{self.note}#{secao}" if secao else self.note
 
     def as_dict(self) -> dict[str, Any]:
         return {"id": self.id, "note": self.note, "snippet": self.snippet,
-                "fused": self.fused, "from_graph": self.from_graph}
+                "fused": self.fused, "from_graph": self.from_graph,
+                "heading": self.heading, "evidence_hash": self.evidence_hash}
 
 
 @dataclass(frozen=True)
@@ -85,6 +97,9 @@ def passages(candidates: list[Any]) -> list[Passage]:
             snippet=c.snippet,
             fused=c.fused,
             from_graph=getattr(c, "rank_graph", None) is not None,
+            heading=getattr(c, "heading", "") or "",
+            section=getattr(c, "section", "") or "",
+            evidence_hash=getattr(c, "evidence_hash", "") or "",
         ))
     return out
 
@@ -110,7 +125,7 @@ def answer(question: str, psg: list[Passage], degraded: list[str] | None = None,
 
     try:
         if llm is None:
-            from telegram_channel.llm import chat as llm_chat
+            from athena.llm import chat as llm_chat
 
             llm = llm_chat
         result = llm(build_prompt(question, psg), system=SYSTEM)

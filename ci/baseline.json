@@ -1,0 +1,18 @@
+{
+  "measured_at": "2026-11-08",
+  "measured_on": "PC flytwist (Windows 11), Python 3.14.7",
+  "note": "A CI corre em Python 3.11 (a versao do contentor). O numero pode diferir do medido aqui — e a diferenca e ela propria uma medicao. Quando a CI medir o numero real, este ficheiro passa a ser o canonico e a data muda.",
+  "tool_versions": {
+    "ruff": "0.15.16",
+    "mypy": "2.3.1"
+  },
+  "max_errors": {
+    "ruff": 40,
+    "mypy": 7
+  },
+  "scope": {
+    "ruff": ["src", "tests"],
+    "mypy": ["src"]
+  },
+  "rule": "Verde enquanto o numero nao passar do maximo. Um veredito que se move com o dia nao e um veredito: mudar a versao da ferramenta obriga a re-medir e a reescrever a data."
+}

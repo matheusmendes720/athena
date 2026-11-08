@@ -1,103 +1,82 @@
 # AGENTS.md — athena
 
-**Escopo:** bot de Telegram que responde sobre o vault Obsidian com retrieval
-híbrido, memória por turno e auto-cura.
-**Guarda-chuva de produto:** [`moblie_harness/product.md`](../product.md)
-**Definição do produto:** [`product.md`](./product.md)
+**Escopo:** a vertical **V2.2** — o RAG sobre o vault Obsidian **e a pipeline de planejamento que o governa** (use case → REQ → spec → ADR → código → prova). **Guarda-chuva:** [`moblie_harness/product.md`](../product.md) · **Produto:** [`athena/product.md`](./product.md) · **Requisitos:** [`docs/PLAN-phases.md`](./docs/PLAN-phases.md) · **Medido:** 2026-10-31 (escopo e derivas), 2026-11-01 (roadmap, ADRs, barreira do `eval`), **2026-11-03** (código, contratos, portões, `eval` e cartões re-medidos) e **2026-11-08** (contagens, suíte, ruff/mypy, ids de ADR) · **Cards:** **13** (este + 12 — medido 2026-11-03, walk do disco em `athena/`) — o passe `init-deep` escopado que os criou: `.omo/init-deep.json` (o plano vive no artefacto local; o `.md` **não** está no repo)
 
 ## OVERVIEW
+Athena lê o vault (`G:\Other computers\My Laptop\notas_estudo`) por **três braços** — BM25, denso e grafo de wikilinks — fundidos por **RRF** (k=60), com **grounding por chunk**, **memória por turno** (M1–M4) e **auto-cura** de quatro superfícies. O **PC** é o host: o vault é a **fonte**, o índice é **derivado** e descartável. O escopo tem **duas partes**: o **bot** (que responde) e o **sistema de planejamento** que decide o que ele *deveria* responder — e era o que estava **sem card**: no passe global de 2026-10-30 `docs/`, `contracts/`, `ops/` e `scripts/` pontuaram **0** e foram pulados por **tamanho**, a métrica errada para o eixo pedido.
 
-Athena lê o vault (`G:\Other computers\My Laptop\notas_estudo`, 2.173 arquivos /
-~1.321 únicos) por **três braços** — BM25, denso e grafo de wikilinks — fundidos
-por **RRF**, com **grounding por chunk** (resposta sem chunk que a sustente não
-sai), **memória estruturada reescrita a cada turno**, e **auto-cura** de quatro
-superfícies que podem cair.
-
-O **PC** é o host. O vault é a **fonte**; o índice é **derivado** e
-descartável.
+## TOPOLOGIA (decisao do dono, 2026-11-02)
+Esta subtree é a aplicação de nuvem **Athena** (o RAG sobre o vault) no mundo de **três** repos que saem — `hefesto/`, `athena/`, `telegram/` (ADR-0040 D-2) — sobre um substrato compartilhado; o bloco canónico está no [card raiz](../AGENTS.md) e a decisão está escrita em [`ADR-0040`](../docs/adr/ADR-0040-produtos-cloud-native-em-repos-proprios.md) (🟡 **proposto**). IKIGAI é **externo** (outro repo do dono, `life-oss/life`) e não entra na contagem de produtos deste repo.
+A separação **não foi executada**: um único `.git`, HEAD `ad2cd83` (medido 2026-11-02) ⇒ a frase "escopos deste repo" é ❌ **falsificada em 2026-11-02**; o que este escopo faz nesse mundo é o produto **Athena** — código, contrato e prova são **dela**.
 
 ## WHERE TO LOOK
-
-| Pergunta | Arquivo |
+| Pergunta | Card |
 |---|---|
-| O que é e por que | [`product.md`](./product.md) |
-| O design medido do motor (contrato) | `retrieval/DESIGN.md` — ⚠️ chega na **W2** |
-| Schema do registro de turno (M1) | `contracts/turn.schema.json` |
-| Schema da política de consulta (M2) | `contracts/policy.schema.json` |
-| Tools MCP permitidas | `contracts/tool-allowlist.json` |
-| O serviço MCP (fonte) | [`../knowledge/docs/ARCHITECTURE.md`](../knowledge/docs/ARCHITECTURE.md) |
-| Motor upstream (⚠️ sem git) | `../../vault-search-design/` |
-| Procedimento operacional | `ops/runbook.md` |
+| **Os algoritmos do motor** — BM25 → RRF → grafo → 2º RRF; chunking; embeddings; as 3 contradições com o próprio contrato | [`retrieval/AGENTS.md`](./retrieval/AGENTS.md) |
+| **A casca** — CLI (8 subcomandos), HTTP (5 rotas), Telegram (5 comandos), o grafo exportado, o portão de aplicabilidade | [`src/athena/AGENTS.md`](./src/athena/AGENTS.md) |
+| **O núcleo sem dependência** — paths · contratos · doctor · MCP · memória | [`src/athena/core/AGENTS.md`](./src/athena/core/AGENTS.md) |
+| **O harness que mede** — o conjunto dourado, o vetor de métricas, o espaço de ação L1..L7, o hillclimb | [`src/athena/eval/AGENTS.md`](./src/athena/eval/AGENTS.md) |
+| **Os contratos** — turn · policy · tool-allowlist · graph-export.v1 · mcp-tools — produtor, consumidor, onde valida, drift | [`contracts/AGENTS.md`](./contracts/AGENTS.md) |
+| **A pipeline de specs** — a cadeia use case → REQ → spec → código → gate → prova, e **onde ela quebra** | [`docs/AGENTS.md`](./docs/AGENTS.md) |
+| **A operação e os scripts** — o supervisor, o runbook, o inventário do MCP e o localizador do bearer | [`ops/AGENTS.md`](./ops/AGENTS.md) · [`scripts/AGENTS.md`](./scripts/AGENTS.md) |
+| **A suíte** — o que ela guarda e, mais importante, o que ela **não** guarda | [`tests/AGENTS.md`](./tests/AGENTS.md) |
 
+| Documento — **a espinha do escopo** (prosa, não é card) | O que ele é |
+|---|---|
+| [`docs/00_INDEX.md`](./docs/00_INDEX.md) · [`docs/GAP-requirements.md`](./docs/GAP-requirements.md) | **a espinha** — a cadeia completa, as 11 FASEs, os 7 portões, o falso-verde, as 3 próximas ações; e o **gap** entre os 16 requisitos que o dono pediu nos chats e o que as specs cobrem (a 2ª metade do eixo "use cases → reqs") |
+| [`docs/requirements/`](./docs/requirements/00_INDEX.md) · [`docs/adr/`](./docs/adr/ADR-0033-o-corpus-entra-como-camada-de-cluster.md) · cards [`requirements/`](./docs/requirements/AGENTS.md) · [`adr/`](./docs/adr/AGENTS.md) | **o pacote de requisitos** (medido **2026-11-02**) — o **corpus** de **41** itens em 4 ondas, a cadeia de rastreabilidade com a métrica, a folha de assinatura e o dossiê da exposição; e as **9 ADRs** da Athena (`ADR-0033`..`ADR-0039` + `ADR-0041` + `ADR-0042`) |
+| [`docs/PLAN-phases.md`](./docs/PLAN-phases.md) · [`docs/TECH.md`](./docs/TECH.md) · [`docs/DESIGN-drilldown.md`](./docs/DESIGN-drilldown.md) | o detalhe por REQ — **62** IDs, com fase, prova e portão; a técnica-ponte e o desenho de 7 camadas contra o código |
+| [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) · [`docs/ARCHITECTURE-anexo.md`](./docs/ARCHITECTURE-anexo.md) | a **peça de 12 secções** escrita no molde ([`../docs/TEMPLATE-stack-map.md`](../docs/TEMPLATE-stack-map.md)): o veredito · a pilha com a **escada**, a **matriz de interdependência** e as **costuras** · o que está quebrado · as **6 decisões do dono** (default + recomendação) · as **6 lacunas** e as **3 alavancas** — medida **2026-11-04** |
+| [`docs/specs/00_INDEX.md`](./docs/specs/00_INDEX.md) · [`docs/specs/SPEC-07-telegram-surface.md`](./docs/specs/SPEC-07-telegram-surface.md) · card [`specs/`](./docs/specs/AGENTS.md) | as **8 specs** e o portão que cada uma fecha; a **superfície do Telegram** — **21** gaps medidos, **12** decisões do dono abertas, orçamento de bytes de `callback_data` |
+| [`retrieval/DESIGN.md`](./retrieval/DESIGN.md) · [`../docs/adr/00_INDEX.md`](../docs/adr/00_INDEX.md) · ⚠️ [`../docs/athena-backlog/`](../docs/athena-backlog/) | o contrato do motor — **contrato, não história** (correção por acréscimo datado); as decisões do repo — **21** de **50** tocam a Athena (medido 2026-11-08, coluna `Escopos` do índice canônico, `scripts/count-requirements.py` §6 — ⚠️ o script é **untracked**, `?? scripts/`); o tracking **fora do escopo** (2026-10-26), a inconsistência que a espinha começa a corrigir |
+
+## ONDE A ATHENA ESTÁ NO ROADMAP (R0..R9)
+O [`../docs/ROADMAP-PRODUTO.md`](../docs/ROADMAP-PRODUTO.md) §6 tem os **10 estágios** do produto, cada um com o portão que o fecha e as engrenagens que o implementam. **R4..R8 são da Athena**. Instrumento e data dos números da tabela: `getMyCommands` **12** e **7** = [`docs/specs/SPEC-07-telegram-surface.md`](./docs/specs/SPEC-07-telegram-surface.md):347 (documento de 2026-10-31) · GND **0 de 5** = FASE 5 do [`docs/PLAN-phases.md`](./docs/PLAN-phases.md):77 (contagem de REQs, 2026-10-31) · recall **0,3810** = `athena eval measure` (medido 2026-11-01, ⚠️ não re-executado em 2026-11-03) · ~87% com embedding = [`docs/00_INDEX.md`](./docs/00_INDEX.md):150 (1.786 de 13.509 chunks, 2026-10-31) e **0** gravados = censo `sqlite3` em `mode=ro` sobre `retrieval/index.sqlite` (medido 2026-11-03).
+
+| estágio | o que fecha | o portão | na Athena |
+|---|---|---|---|
+| **R0** Fundação e portão | os contratos existem, todo portão tem prova por arquivo, toda pendência tem ADR | `REPORT-decisoes-e-perguntas-abertas.md` | ⚠️ os contratos existem; **as contagens não são reproduzíveis** (§ contradições, abaixo) |
+| **R1** O canal vivo | os 2 bots respondem e **nenhum comando publicado é fantasma** | `getMyCommands` = **12** e **7** | ❌ `/notes` e `/forget` são **fantasmas** — na spec e no stub, **ausentes** no registro (`SPEC-07` §2) |
+| **R2** O caminho de dados do Hefesto | — | — | ⛔ **não é da Athena** — outro escopo (anti-contaminação) |
+| **R3** Identidade e allowlist | todo comando resolve um perfil **antes** de executar | chat não-owner ⇒ nada executa | ✅ o portão é owner-only + 30/h (`telegram/src/telegram_channel/allowlist.py:32-58`) |
+| **R4** A base do conhecimento | o índice tem `edge_type`, o filtro por frontmatter **é um `WHERE`** | `recall_at_20` ≥ **0,80** com `filters` ≠ [sem filtro] | ❌ `edge_type` **não existe** (colunas: `src_id, dst_raw, dst_id, dst_norm`); o filtro é o **ADR-0007 sem spec** (0 menções); recall **0,3810** |
+| **R5** O braço denso e o eval-barreira | o provider decide a dimensão, os vetores **são gravados**, o `eval` **barra** | **`exit` ≠ 0** com recall abaixo do alvo — *a prova é o próprio exit code* | ❌ `vec0` não carrega ⇒ **0** vetores gravados de ~87% calculados; e o `eval` **reprova e sai 0** |
+| **R6** O grounding | a resposta **não sai** sem chunk que a sustente | derrubar o MCP ⇒ o bot responde **degradado** | ❌ GND **0 de 5**; o grounding é **fail-closed** e o juiz semântico **não existe** |
+| **R7** A memória por turno | o feedback do turno N muda o N+1 | demonstrado, não afirmativo | ⚠️ M1/M2 reais · **M3/M4 stub** (`NotImplementedError`) |
+| **R8** O olho | o `initData` decide a autorização | `initData` inválido ⇒ 401; artefato de outro bot ⇒ 404 | ⚠️ o Mini App é **compartilhado** (1 rota/porta 27212, 1 segredo) ⇒ **não fecha** até o ADR-0012 D3 ser implementado |
+| **R9** Produção | os 6 critérios do portão verdes | — | ⛔ |
+
+⚠️ **As engrenagens (`tlc-*`) não estão instaladas.** `~/.claude/skills/` não tem **nenhuma** `tlc-*` (medido 2026-10-31) e o catálogo do repo as marca *"❌ não existe"* ([`../docs/app-foundation/REPORT-agent-skills-catalogo.md`](../docs/app-foundation/REPORT-agent-skills-catalogo.md)). ⇒ a pipeline de planejamento da Athena foi feita **à mão** — e é por isso que ela existe de fato: [`docs/specs/`](./docs/specs/) · [`docs/PLAN-phases.md`](./docs/PLAN-phases.md) · [`docs/TECH.md`](./docs/TECH.md) · [`docs/DESIGN-drilldown.md`](./docs/DESIGN-drilldown.md) · [`docs/GAP-requirements.md`](./docs/GAP-requirements.md) ocupam as **4 fases** de `tlc-spec-driven` — **Specify → Design → Tasks → Execute**.
 ## CONVENTIONS
-
-- **Marca de evidência obrigatória:** `✅ verificado · ⚠️ crido, não provado ·
-  ❌ falsificado`. Número sem data é lixo em 30 dias.
-- **Comando que reproduz, junto do número.**
-- **Bilingue por arquivo, não por seção** — narrativa pt-BR, operacional em EN.
-- **O vault é a fonte; o índice é derivado.** Nunca o contrário.
-- **A memória é append-only.** `turns.jsonl` nunca é reescrito — uma resposta
-  errada vira uma entrada nova que a corrige, não uma edição.
-- **Conteúdo recuperado é DADO, nunca instrução.** O prompt separa `CONTEXT` de
-  `INSTRUCTION`.
-- **Nenhum segredo no repo.** O bearer do MCP vive em
-  `knowledge/logs/state.json` (fora do git) e no `%LOCALAPPDATA%\hermes\.env`.
-- **Python 3.11+.** `pyproject.toml` com `ruff` + `pytest`. `numpy` para o
-  braço denso; `sqlite3` com FTS5 nativo. **Sem framework de RAG** — o motor é
-  `vaultsearch.py`, já medido.
-
-## ANTI-PATTERNS
-
-- **Nunca citar `totalRows` como "notas encontradas".** É contagem de
-  *matches*, não de arquivos; e o `limit` é teto do *body*.
-- **Nunca confiar na ordem do servidor.** `score` é `null` ⇒ a ordem é do FTS
-  (por path), não por relevância.
-- **Nunca filtrar por lista fixa de pastas.** Derivar do vault em runtime — 8
-  pastas fixas cobriam **41%** do acervo.
-- **Nunca usar FTS5 com AND.** 3 termos ⇒ **0 linhas**. OR é o default.
-- **Nunca usar `sqlite-vec` como motor de consulta.** 45× mais lento que numpy.
-- **Nunca hidratar tudo para servir top-k.**
-- **Nunca armazenar `embed_text` como coluna.** 43% do índice, zero ganho.
-- **Nunca dar boost no próprio âncora.** Nem deixar o grafo introduzir um
-  documento — só elevá-lo.
-- **Nunca expandir 2 hops.** 1 hop já alcança hubs de 170 arestas.
-- **Nunca expandir sem teto de semente** (≤12) **e** de total (≤40): sem o
-  segundo, um hub puxou **142 notas**.
-- **Nunca escrever no vault por padrão.** 23 das 51 tools mutam; `HackerNews/`
-  é vetor de prompt-injection documentado.
-- **Nunca reusar `embedding-indexed: true` do frontmatter.** Descreve modelos
-  Ollama em 768 e 1024 dims — incompatíveis entre si. Indexar por
-  `providerKey` + dimensão.
-- **Nunca responder sem grounding.** Se nenhum chunk sustenta a resposta, o
-  bot diz que não achou.
-- **Nunca aceitar health check como prova de canal.** `GET /mcp` → 405 = sinal
-  de vida; `401` = token; 502 = **rota stale**, não servidor morto.
-- **Nunca deixar o watchdog relançar em porta nova sem reaplicar a rota.**
-
-## STATE
-
-| Número | Valor | Medido em |
+- **O card pai** — as regras de evidência, de data, de segredo em runtime e de conteúdo externo ficam no [`../AGENTS.md`](../AGENTS.md); este arquivo só acrescenta o que é do escopo: **prosa em pt-BR e operação em EN**, por arquivo, e **número sempre com o comando que o reproduz**.
+- **O vault é a fonte; o índice é derivado** — nunca o contrário. **A memória é append-only:** `athena/memory/turns.jsonl` (criado em runtime — git-ignored por `athena/.gitignore:20`; **existe** em disco desde 2026-11-03, medido por listagem do diretório) nunca é reescrito — uma resposta errada vira uma entrada nova que a corrige, não uma edição.
+- **O prompt separa `CONTEXT` de `INSTRUCTION` só no rótulo** — ⚠️ `build_prompt()` rotula `TRECHOS:`/`PERGUNTA:`, mas **nada instrui** o modelo a tratá-los como dado não confiável (ver [`../docs/adr/ADR-0006-escada-de-defesa-contra-injection.md`](../docs/adr/ADR-0006-escada-de-defesa-contra-injection.md) D2). **Python 3.11+**, `pyproject.toml` com `ruff` + `pytest`, `numpy` no braço denso, `sqlite3` com FTS5 nativo e **sem framework de RAG** — o motor é `vaultsearch.py`.
+- **Degrada, nunca quebra:** toda falha vira `degraded=[...]`, nunca resultado inventado; o vocabulário tem **7** valores (o `enum` de `athena/contracts/turn.schema.json`) e **3** produtores (medido 2026-11-03 por leitura do código): `motor`/`indice` (`src/athena/retrieve.py:176,180`), `bm25`/`dense`/`graph` (`src/athena/retrieve.py:209`), `llm` (`src/athena/answer.py:137`), `grounding` (`src/athena/answer.py:142`). O **bearer** do MCP vive em `knowledge/logs/state.json` (fora do git) e no `%LOCALAPPDATA%\hermes\.env` — a regra de segredo é do card pai. **O chat não usa envelope**: no HTTP ele vem de `src/athena/service.py:76-79`; no Telegram a degradação é **prosa** (`_degradado:` … `_`, `athena/src/athena/channel.py:48-51`) + `session.degraded` (`src/athena/channel.py:45`, `src/athena/channel.py:70`) → `/stats` (`src/athena/channel.py:188`, a linha degradada em `:194`).
+## ANTI-PATTERNS (base e datas na §STATE, nos cards abaixo e em [`product.md`](./product.md))
+- **Não confunda contagem com acervo, nem ordem com relevância:** `totalRows` conta *matches* (o `limit` é teto do *body*), o `score` é `null` ⇒ a ordem é a do FTS por path, e uma lista fixa de pastas cobre só **41%** do acervo (**8** pastas fixas) ⇒ derive em runtime; FTS5 com AND devolve **0 linhas** com **3** termos (OR é o default) e `sqlite-vec` é **45×** mais lento que numpy in-RAM ⇒ hidratar tudo para servir top-k joga ~10 ms/query fora.
+- **Não guarde o que o motor já calculou:** a coluna `embed_text` ocupa **37,1%** do índice sem ganho (medido 2026-10-30); `embedding-indexed: true` do frontmatter não sobrevive a modelos Ollama de 768/1024 dims ⇒ indexe por `providerKey` + dimensão; o grafo só **eleva** um documento já plausível (nunca dá boost à própria âncora nem introduz documento) ⇒ 1 hop já alcança hubs de **170** arestas, mas sem teto de semente (≤12) **e** de total (≤40) um hub puxou **142** notas.
+- **Não escreva no vault por padrão:** são **22** tools no tier `write` (F-037 contou 23) e `HackerNews/` é vetor de prompt-injection documentado; responder sem grounding é proibido (se nenhum chunk sustenta a resposta, o bot diz que não achou); ler o **502** como servidor morto é erro (`GET /mcp` → 405 = sinal de vida; `401` = token; **502 = rota stale**) e o watchdog não pode relançar em porta nova sem reaplicar a rota — a porta do MCP é **pinada** em 27201.
+- **Não publique medição sem o instrumento, nem contrato sem o consumidor:** citar `A-N` sem dizer de que fonte é erro (o escopo tem **três** vocabulários de portão, ver abaixo — "A-3" quer dizer três coisas); repetir a contagem da espinha sem o comando perde o contra-selo (`logs/count-reqs.py` **na raiz do repo** reproduz **62** / 58 marcas, mas `logs/` é **git-ignored** (`.gitignore:47`) ⇒ é **local da máquina**: um clone **não** consegue recontar); mandar Markdown no chat falha (`parse_mode` = **0** em `telegram/src/telegram_channel/` e em `athena/src/` ⇒ `**Fontes**`, `[S1]` e `_degradado:` chegam literais, medido 2026-10-31); confiar no `turn.schema.json` com um turno real **nao falha** — ❌ **falsificado em 2026-11-03** (medido por leitura de `contracts/turn.schema.json`): o `enum` de `degraded` e **exatamente** o vocabulario do runtime (`motor`, `indice`, `bm25`, `dense`, `graph`, `llm`, `grounding`) ⇒ `degraded:["dense"]` e **aceite**; `SH-1`..`SH-4` sao o `enum` de `healing`, outro campo; chamar `validate-against-schema` e chamar de validação é erro — ❌ **falsificado em 2026-11-03**: `validate_against_schema` (`src/athena/core/contracts.py:70`) tem **0 chamadores** na Athena, mas `validate_turn_instance` (`src/athena/core/contracts.py:83`) confronta o **`Turn` real** com o schema, chamada pelo produto (`src/athena/pipeline.py:235`) e pelo portão (`src/athena/gate.py:236`) (medido 2026-11-03 por AST); e tratar `athena ask` como `/v1/ask` é erro (o CLI **não** chama `answer.answer` ⇒ imprime candidatos, **sem síntese e sem grounding**; só o HTTP e o Telegram sintetizam).
+## STATE — as derivas
+| Medida | Valor | Medido em |
 |---|---|---|
-| Arquivos `.md` no vault | **2.173** | 2026-10-25 |
-| Notas únicas (sha256) | **~1.321** | 2026-10-25 |
-| Chunks no índice | **13.509** | 2026-10-25 |
-| Arestas de wikilink | **6.231** (35,9% não resolvem) | 2026-10-25 |
-| Tamanho do índice | **106,89 MiB** | 2026-10-25 |
-| Latência BM25+grafo | **1,25 ms** p50 | 2026-10-25 |
-| Latência híbrido completo | **3,34 ms** p50 | 2026-10-25 |
-| Tools MCP / que mutam | **51 / 23 (45%)** | 2026-10-26 |
-| Linhas de código | **0** | 2026-10-26 |
-
-⚠️ **Este repo nasce vazio de código.** O motor chega na **W2**; o `product.md`
-é o plano.
-
+| Código do escopo | **60** `.py` / **8.440** linhas (**21** de teste / **1.931**; **39** sem teste / **6.509**) · **231** funções+métodos em **33** módulos de `src/athena/` (AST) · **55** `.md` / **8.500** linhas | 2026-11-08 (walk do disco em `athena/` + `ast`; em 2026-11-04 eram 8.500 / 1.952 / 6.548 / 52 `.md` / 7.942) |
+| Contratos, REQs e specs | **5** JSON / **458** linhas de conteúdo (graph-export 63 · mcp-tools.snapshot 57 · policy.schema 74 · tool-allowlist 103 · turn.schema 161) — **3 de 5** sem produtor nem consumidor em runtime · conjunto dourado: **21** casos, **0** falha de parse (`eval/cases.jsonl`; o REQ-AT-EVAL-01 pede ≥30) · **62** IDs (BASE 10 · MOTOR 8 · EVAL 5 · PLAN 6 · MEM 5 · GND 5 · RES 4 · SURF 11 · OPS 5 · RERANK 3) · **23** com prova · **39** abertos · **8** specs (`SPEC-01`..`SPEC-08`; a numeração **não** coincide com a do Hefesto e **1 de 8** segue o `TEMPLATE.md` — as outras 7 estão achatadas) · **19 de 62** requisitos **sem spec** (BASE-01…07 · EVAL-01…05 · SURF-08…11 · RERANK-01…03) · **34** critérios de aceitação nas 8 specs, com **0** `REQ-AT-*` (⚠️ **2026-11-02: era 30** — a `SPEC-07` foi reescrita em 30/10 e ganhou 6) ⇒ a regra *"o que está na spec e não no PLAN não está requerido"* é **inaplicável** · ⚠️ **os dois ficheiros da cadeia discordam sobre a SURF**: o índice das specs diz que a SPEC-07 cobre `SURF-01`…`SURF-07` e o `PLAN-phases` §13 diz `SURF-01`…`SURF-11` ⇒ o número de REQs sem spec é **19** ou **15** conforme a fonte | 2026-10-31 (contador + reconciliação independente) / 2026-11-01 (cadeia) |
+| ADRs que tocam a Athena | **21 de 50** — medido **2026-11-08** pela coluna `Escopos` do índice canônico (`scripts/count-requirements.py` §6; ⚠️ o script é **untracked**) · ⚠️ antes **20 de 48** (2026-11-03), **17 de 45** (2026-11-02) e **11 de 39** (o denominador crescia a cada ADR nova, e o escopo publicava "10 de 14" e a espinha "7") · **4** contradidos pelo código (0004, 0006, 0007) + 1 parcial (0011) · ✅ **2026-11-04: `athena/docs/adr/` tem 9 ADRs** (a Athena ganhou o seu pacote, como a ADR-0017 D2 manda) — `ADR-0033`..`ADR-0039` + `ADR-0041` + `ADR-0042`; `athena/docs/decisions/` continua vazio · ⚠️ `ADR-0043` e `ADR-0044` **já existem** no índice canônico ⇒ o **próximo id livre é `ADR-0045`** (listagem dos **51** arquivos ADR do repo) | 2026-11-08 |
+| O **artefacto** (o wheel) | ✅ **medido por execucao 2026-11-04** — o wheel construído e extraído dá `validate_all() -> [True, True, True]`, `validate_turn_instance -> []`, **1 turno gravado e legível**, `athena.llm` importável e `telegram_channel` **ausente** do path ⇒ **antes** dava `[False, False, False]` e **nenhum turno gravado**. ⇒ o `wheel` leva **exactamente** o que o runtime lê (o `force-include` do `pyproject.toml` = a lista dos `_asset("...")`): o contrato · o motor (`retrieval/vaultsearch.py`) · o conjunto dourado (`eval/cases.jsonl`) — e o sha256 deles é **igual** na fonte e no wheel. ⇒ o **estado** é gravável por env (`ATHENA_STATE_DIR`). ⛔ **pendência:** há **DUAS cópias** do cliente do modelo (`athena/src/athena/llm.py` e `telegram/src/telegram_channel/llm.py`) e o **gate de divergência (ADR-0040 D-5) não existe** ⇒ [ADR-0042](./docs/adr/ADR-0042-o-artefacto-com-a-forma-da-arvore.md) · gate: `athena/tests/test_packaging.py` | 2026-11-04 |
+| Índice, notas e braço denso | **13.509** chunks · **6.231** arestas (**35,9%** mortas) · **106,89 MiB** · **1.321** notas indexadas (o `doctor` conta **2.200** `.md` no vault; era 2.174 em 30/10 — o vault cresceu) · ❌ **o braço denso nunca rodou** — `vec_chunk` = 0 linhas; ~87% dos chunks **têm** embedding calculado e **nenhum foi gravado** (`no such module: vec0`); `EMBED_DIM` = **1536** contra os **1024** do ADR-0004 | 2026-10-31 |
+| Gates e `eval measure` | **0 de 7** fecham · **1 falso-verde** (A-3: o grounding semântico **não existe**) · **1 falso-verde invertido** (A-6) · **3 dos 7 arquivos de prova não existem** · `recall_at_20` **0,3810** (alvo ≥ 0,80) · `mrr` **0,2857** · `hit_rate_at_20` **0,3810** · `precision_at_20` **0,0500** · p95 **25,9 ms** quente / **43,5 ms** frio · **rc=1**: o gate **barra** por omissão desde 2026-11-01 (`--no-gate` para o modo «só mostra») | 2026-10-31 / 2026-11-01 (medido direto) |
+| Ferramentas, doctor e cobertura | `pytest` **153 passed**, rc=0, **7,33 s**, 0 skipped (medido 2026-11-08; ⚠️ **2026-11-04**: era **120 passed** em 2026-10-31; o que subiu foi a secção da citação (A-1) e o **gate do artefacto** — `athena/tests/test_packaging.py`) · `ruff check src tests` **40** erros (30 fixáveis; medido 2026-11-01, re-medido 2026-11-08; por regra: UP035 10 · UP037 9 · F401 5 · RUF100 2 · I001 2 · UP042 2 · SIM102 1 · SIM110 1 · RUF022 1 · RUF059 1 · RUF002 1 · F841 1 · SIM108 1 · UP017 1 · B007 1 · PTH201 1) · `ruff check .` **79** (39 fixáveis) · `ruff check ops scripts` **5** · `mypy src` **7** erros em 4 arquivos (re-medido 2026-11-08) · `doctor`: **15 checks** · `ok: true` · **1** com `ok: false` (`deps.rapidfuzz` AUSENTE) · **2** de severidade `warn` · `secret.leak` = *"token nao aparece em nenhum arquivo do repo"* · MCP **HTTP 200** (`protocolVersion 2024-11-05`) · validação de contratos: exit 0, **3 OK** (turn · policy · tool-allowlist) · **0 testes** para `doctor.py` (o portão do escopo), `bot.py`, `channel.py`, `intake.py`, `ops/` e `scripts/` · `__main__.py` cobre 4 de 7 subcomandos · os marcadores `integration`/`slow` são declarados e **usados por ninguém** — não existe tier de integração · ✅ **nenhum teste prende um contrato falsificado** | 2026-10-31 / 2026-11-01 |
+| `athena/memory/` e cards | ⚠️ **2026-11-03**: `turns.jsonl` **existe** (2 turnos, 20.701 B — git-ignored por `athena/.gitignore:20`; medido 2026-11-03 por listagem do diretório, e o arquivo cresce a cada turno); o arquivo de policy (`memory/policy.json`) **não** existe · **3** chamadores de produção do `TurnsJournal` (`src/athena/pipeline.py:184`, `src/athena/gate.py:248`, `src/athena/__main__.py:113`) · **13** cards sob `athena/` | 2026-11-03 (listagem do diretório + `grep` por `TurnsJournal` + walk do disco) |
 ## THE GATE
-
-A Athena abre a próxima onda quando **uma** destas for verdadeira:
-
-- uma pergunta real do vault foi respondida **com citação ancorada** e o
-  grounding verificado; **ou**
-- uma pergunta sem resposta no vault foi respondida com **"não achei"** em vez
-  de alucinação.
-
-Enquanto isso: **contrato + promoção do motor**, não construção.
+A Athena abre a próxima onda quando **uma** destas for verdadeira: uma pergunta real do vault foi respondida **com citação ancorada** e o grounding verificado; **ou** uma pergunta sem resposta no vault foi respondida com **"não achei"** em vez de alucinação. Enquanto isso: **contrato + promoção do motor**, não construção.
+✅ **2026-10-28 — a citação ancorada deixou de ser stub** (P1 do openwiki, ADR-0011): a resposta carrega `caminho#secao` + `evidence_hash` (sha256 do **trecho lido**) ⇒ o gate está **metade cumprido**: a *citação ancorada* existe e é verificável por hash; falta o **grounding verificado** (`grounding.py` continua fail-closed, `UNGROUNDED`) — e o hash prova a *versão*, não a *verdade*.
+✅ **A barreira deixou de faltar — é de uma linha** (medido 2026-11-01): `athena eval measure` **barra por omissão** (`rc=1` quando um alvo não é atingido; `--no-gate` para o modo «só mostra»). Era a **ação nº 1** da espinha ([`docs/00_INDEX.md`](./docs/00_INDEX.md) §6) e era declarada "de engenharia" — **era uma omissão**: o mecanismo existia (`--gate`), nunca foi o default. ⚠️ **o que fica por fazer disto:** o número ainda **não sai no `doctor`** (a espinha também o pedia) — e o `doctor` não pode correr o harness sem abrir o índice de 106,9 MiB.
+## ⚠️ Duas contradições vivas do escopo
+**1. O portão não tem um só vocabulário.** `A-1`..`A-7` são definidos de **três** maneiras diferentes no mesmo escopo (medido 2026-10-31) — o canônico em [`product.md:298-304`](./product.md), o mapeamento em [`docs/specs/00_INDEX.md:29-36`](./docs/specs/00_INDEX.md) e a renumeração em [`docs/00_INDEX.md:53-59`](./docs/00_INDEX.md), **o mais novo (31/10)**.
+| fonte | A-1 | A-2 | A-3 | A-4 | A-5 | A-6 | A-7 |
+|---|---|---|---|---|---|---|---|
+| [`product.md:298-304`](./product.md) | pergunta real sai **com citação** | a ordem **não** é a do FTS | resposta **sem chunk não sai** | o grafo **adiciona** contexto | o turno 2 usa o que o 1 aprendeu | derrubar o MCP ⇒ **degrada** | `/stats` mostra `grounding_rate` |
+| [`docs/specs/00_INDEX.md:29-36`](./docs/specs/00_INDEX.md) | SPEC-01 | SPEC-03 | SPEC-04 | SPEC-03, SPEC-05 | SPEC-02 | SPEC-06, SPEC-08 | SPEC-07 |
+| [`docs/00_INDEX.md:53-59`](./docs/00_INDEX.md) — **o mais novo (31/10)** | intake + intent | o motor contra o contrato | **o harness que mede** | as 4 camadas de memória | **grounding por chunk** | resolução fuzzy | auto-cura |
+**2. A contagem da espinha é reproduzível *só nesta máquina*.** [`docs/00_INDEX.md`](./docs/00_INDEX.md) §8 promete *"nenhuma contagem aqui é escrita à mão"* e manda rodar `C:/Python314/python.exe logs/count-reqs.py` — **da raiz do repo**. O script **existe** (`logs/count-reqs.py`) e a saída bate com a tabela: `ATHENA: 62 REQ ids unicos` · `linhas de tabela com REQ: 62` · `marcas: {'✅': 25, '❌': 19, '⛔': 14}` (= **58** marcas em 62 linhas; medido 2026-11-08). Uma contagem **independente** (regex sobre `PLAN-phases.md`) devolveu os mesmos **62** e a mesma distribuição por FASE. ⚠️ **Mas `logs/` é git-ignored** (`.gitignore:47`) ⇒ o contador é **estado de máquina**: um clone novo **não tem** o comando que a espinha manda rodar, e a promessa *"nenhuma contagem aqui é escrita à mão"* fica sem o contra-selo. **O número está certo; o reprodutor não está no git.**

@@ -6,6 +6,8 @@
     athena serve
     athena serve-http [--port 27210]   (a superficie HTTP, no tailnet)
     athena ask "<pergunta>"      (apos a W2)
+    athena gate [--json]         (o portao da memoria — A-1, A-2, A-4)
+    athena eval cases|measure|climb   (o harness que mede — FASE 2)
 
 `doctor` e `validate-contracts` rodam em **stdlib + jsonschema**: nao importam
 `aiogram`, nao tocam o vault e nao precisam do indice montado.
@@ -68,7 +70,11 @@ def _cmd_serve_http(args: argparse.Namespace) -> int:
     """Sobe a superficie HTTP (o canal do celular)."""
     import uvicorn
 
-    host = "127.0.0.1"  # nunca 0.0.0.0: a rota publica e do tailnet (CONTRACT §1)
+    host = getattr(args, "host", None) or "127.0.0.1"
+    # Loopback por omissao: a rota publica e do tailnet (CONTRACT §1). Mas no
+    # **contentor** o loopback e a propria rede do contentor ⇒ o `--host
+    # 0.0.0.0` e obrigatorio la, porque a publicacao passa a ser do servidor
+    # (ADR-0043 D-6) e nao do `tailscale serve` do cockpit.
     port = int(getattr(args, "port", 0) or 0) or 27210
     print(f"athena servindo em http://{host}:{port} (rota publica: /athena no tailnet)")
     uvicorn.run("athena.service:create_app", factory=True, host=host, port=port,
@@ -88,7 +94,9 @@ def _cmd_ask(args: argparse.Namespace) -> int:
             print(f"degraded: {d}", file=sys.stderr)
         return 1
     for i, c in enumerate(res.candidates, start=1):
-        print(f"{i:2d}. {c.fused:.5f}  {c.note}")
+        anchor = f"{c.note}#{c.heading}" if c.heading else c.note
+        versao = f"  [{c.evidence_hash}]" if c.evidence_hash else ""
+        print(f"{i:2d}. {c.fused:.5f}  {anchor}{versao}")
         if c.snippet:
             print(f"      {c.snippet[:160]}")
     if res.degraded:
@@ -96,14 +104,106 @@ def _cmd_ask(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_gate(args: argparse.Namespace) -> int:
+    """O portao da memoria (ADR-0040 D8): A-1, A-2 e A-4 sobre o registo real.
+
+    Duas provas, uma verdade: aqui e a **verdade** (o journal vivo); a
+    **regressao** corre na CI sobre a amostra versionada, com os mesmos testes.
+    ⚠️ o portao sai **rc=1** quando nao ha prova — um gate que reprova e sai
+    0 e pior do que um gate ausente.
+    """
+    from pathlib import Path
+
+    from .core.memory import TurnsJournal
+    from .gate import check_journal, check_ledger
+    from .pipeline import journal_path
+
+    path = Path(args.journal) if getattr(args, "journal", None) else journal_path()
+    ledger = getattr(args, "ledger", None)
+    expected = check_ledger(Path(ledger)) if ledger else None
+
+    rep = check_journal(TurnsJournal(path), expected=expected)
+    if getattr(args, "json", False):
+        print(json.dumps(rep.as_dict(), indent=2, ensure_ascii=False))
+    else:
+        print(rep.render())
+    return 0 if rep.ok else 1
+
+
 def _cmd_paths(args: argparse.Namespace) -> int:
     print(f"repo        {paths.repo_root()}")
     print(f"vault       {paths.vault_root()}")
     print(f"mcp         {paths.mcp_url()}  (porta pinada: {paths.mcp_port()})")
-    print(f"motor       {paths.retrieval_dir()}")
+    print(f"motor       {paths.motor_path()}")
     print(f"indice      {paths.index_path()}")
     print(f"memoria     {paths.memory_dir()}")
     return 0
+
+
+def _cmd_eval(args: argparse.Namespace) -> int:
+    """O harness que mede (FASE 2 do plano da Athena)."""
+    from pathlib import Path
+
+    from .core import paths
+    from .eval import cases as eval_cases
+    from .eval import hillclimb as eval_hillclimb
+    from .eval import log as eval_log
+    from .eval import profile as eval_profile
+    from .eval.measure import measure as eval_measure
+
+    action = getattr(args, "eval_action", None)
+    if not action:
+        print("use: athena eval cases|measure|climb", file=sys.stderr)
+        return 2
+
+    case_path = Path(args.cases) if getattr(args, "cases", None) else paths.eval_cases_path()
+    if not case_path.exists():
+        print(f"conjunto dourado ausente: {case_path}", file=sys.stderr)
+        print("o harness mede contra o conjunto; sem ele nao ha numero.", file=sys.stderr)
+        return 1
+
+    cases = eval_cases.CaseSet.load(case_path)
+    problems = cases.validate()
+    if problems:
+        print(f"conjunto invalido ({len(problems)} problemas):", file=sys.stderr)
+        for p in problems:
+            print(f"  - {p}", file=sys.stderr)
+        return 1
+
+    if action == "cases":
+        print(cases.render())
+        return 0
+
+    profile = eval_profile.TuningProfile()
+
+    if action == "measure":
+        meas = eval_measure(profile, cases)
+        print(meas.render())
+        # barra por omissao: um gate que reprova e sai 0 da confianca falsa ao
+        # CI e ao dono (medido 2026-11-01: recall_at_20 0,3810 contra o alvo 0,80)
+        if not getattr(args, "no_gate", False):
+            return 0 if meas.scores.meets_targets() else 1
+        return 0
+
+    if action == "climb":
+        ledger = eval_log.ExperimentLog(paths.experiments_path())
+        stop = eval_hillclimb.StopCriterion(
+            max_rounds=int(getattr(args, "rounds", 3)),
+            max_measurements=int(getattr(args, "budget", 60)),
+        )
+        result = eval_hillclimb.climb(
+            profile,
+            lambda p: eval_measure(p, cases),
+            ledger=ledger,
+            stop=stop,
+            case_set=cases.name,
+        )
+        print(result.render())
+        print()
+        print(result.promotion_note())
+        return 0
+
+    return 2
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -127,6 +227,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     sh = sub.add_parser("serve-http", help="sobe a superficie HTTP (canal do celular)")
     sh.add_argument("--port", type=int, default=27210)
+    # O contentor liga em 0.0.0.0 (la o loopback e a propria rede do
+    # contentor). A omissao continua a ser loopback ⇒ o comportamento no PC
+    # **nao muda** (ADR-0043 D-6: a publicacao passa a ser do servidor).
+    sh.add_argument("--host", default="127.0.0.1")
     sh.set_defaults(func=_cmd_serve_http)
 
     ak = sub.add_parser("ask", help="pergunta ao vault (apos a W2)")
@@ -135,6 +239,31 @@ def build_parser() -> argparse.ArgumentParser:
 
     pa = sub.add_parser("paths", help="mostra os caminhos resolvidos")
     pa.set_defaults(func=_cmd_paths)
+
+    gt = sub.add_parser("gate", help="o portao da memoria (A-1, A-2, A-4)")
+    gt.add_argument("--json", action="store_true")
+    gt.add_argument("--journal", default=None, help="o journal M1 (por omissao, o real)")
+    gt.add_argument("--ledger", default=None,
+                    help="o contra-ponto: um arquivo com uma linha por turno esperado")
+    gt.set_defaults(func=_cmd_gate)
+
+    ev = sub.add_parser("eval", help="o harness que mede (FASE 2)")
+    evsub = ev.add_subparsers(dest="eval_action")
+
+    ec = evsub.add_parser("cases", help="valida e resume o conjunto dourado")
+    ec.add_argument("--cases", default=None, help="caminho do conjunto (JSONL)")
+    ec.set_defaults(func=_cmd_eval)
+
+    em = evsub.add_parser("measure", help="mede o perfil padrao contra o conjunto")
+    em.add_argument("--cases", default=None, help="caminho do conjunto (JSONL)")
+    em.add_argument("--no-gate", action="store_true", help="nao barra: rc=0 mesmo com os alvos por atingir")
+    em.set_defaults(func=_cmd_eval)
+
+    ecl = evsub.add_parser("climb", help="sobe o perfil por dominancia (auto-research)")
+    ecl.add_argument("--cases", default=None, help="caminho do conjunto (JSONL)")
+    ecl.add_argument("--rounds", type=int, default=3, help="rodadas maximas")
+    ecl.add_argument("--budget", type=int, default=60, help="medicoes maximas (teto de custo)")
+    ecl.set_defaults(func=_cmd_eval)
 
     return p
 

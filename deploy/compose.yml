@@ -1,0 +1,77 @@
+# A Athena na VPS: um compose, um produto, dois volumes.
+#
+#   api  → a superfície HTTP (o canal do celular e a Mini App)
+#   V1   → o vault clonado (read-only): o que se **lê**
+#   V2   → o estado gravável (rw): o que se **escreve**
+#
+# ⚠️ **O MCP do vault não está aqui.** O caminho de dados **não** o usa: o
+# motor (`retrieval/vaultsearch.py`) lê o SQLite directamente ⇒ 3 contentores
+# na VPS, não 4. O `knowledge/` (o MCP) fica no **cockpit** (ADR-0043 D-4).
+#
+# ⚠️ **As portas ligam a loopback, de propósito.** A superfície pública é o
+# **proxy TLS** do servidor (prefixo `/athena`), não uma porta aberta — e o
+# `tailscale serve` do cockpit deixou de ser o plano de dados (ADR-0043 D-5).
+#
+# A imagem vem do GHCR (o CD constrói e publica); o `build` fica para quem
+# corre na máquina, sem o registo.
+#
+#   docker compose up -d
+#   docker compose exec api python -m athena doctor --json
+name: athena
+
+services:
+  api:
+    image: ghcr.io/matheusmendes720/athena:${ATHENA_TAG:-latest}
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    # O papel é o comando, não o build: a mesma imagem serve a api e (quando
+    # o bot existir) o bot.
+    command:
+      - python
+      - -m
+      - athena
+      - serve-http
+      - --host
+      - "0.0.0.0"
+      - --port
+      - "27210"
+    environment:
+      # ⚠️ o vault é o V1 (read-only) e o índice é o V2 (rw). São as duas
+      # montagens que a desligam do `G:` do portátil (que é inalcançável do
+      # servidor) sem tocar em código — `core/paths.py` lê estas envs.
+      ATHENA_VAULT_ROOT: /vault
+      ATHENA_INDEX_PATH: /state/index.sqlite
+      ATHENA_STATE_DIR: /state
+      # O token do serviço (bearer do `/v1/ask`). O ficheiro, nunca a env:
+      # um token numa env aparece em `docker inspect`.
+      ATHENA_SERVICE_TOKEN_FILE: /run/secrets/athena_service_token
+      # O MCP do vault é do **cockpit**, não do servidor. A env existe para
+      # que o `doctor` aponte para lá e não para o loopback.
+      ATHENA_MCP_URL: ${ATHENA_MCP_URL:-http://knowledge:27201/mcp}
+    volumes:
+      - vault:/vault:ro
+      - state:/state
+      - ./secrets:/run/secrets:ro
+    ports:
+      - "127.0.0.1:27210:27210"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - /app/deploy/healthcheck.py
+        - http://127.0.0.1:27210/health
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    restart: unless-stopped
+
+volumes:
+  # O V1: o clone do vault (o `git pull` é do **job**, não do serviço).
+  vault:
+    name: athena-vault
+  # O V2: o estado gravável. O índice (112 MB) vive aqui, não no repo —
+  # é **derivado** e reconstruível.
+  state:
+    name: athena-state

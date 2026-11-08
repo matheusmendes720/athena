@@ -22,7 +22,7 @@ def _sem_rede(monkeypatch):
     O caminho real (MiniMax de verdade) e medido no servico vivo, nao no
     teste — um teste que depende da rede falha porweather, nao por codigo.
     """
-    import telegram_channel.llm as llm
+    import athena.llm as llm
 
     def fake_chat(prompt: str, system: str | None = None, **kwargs):
         return type("R", (), {"text": "resposta de teste [S1]", "ms": 1.0})()
@@ -73,7 +73,7 @@ def test_ask_devolve_envelope(client):
 
 def test_ask_sintetiza_com_grounding(client, monkeypatch):
     """A mesma sintese do Telegram: resposta citada e fundamentada."""
-    import telegram_channel.llm as llm
+    import athena.llm as llm
 
     def fake_chat(prompt: str, system: str | None = None, **kwargs):
         assert "PERGUNTA" in prompt
@@ -92,7 +92,7 @@ def test_ask_sintetiza_com_grounding(client, monkeypatch):
 
 
 def test_ask_sem_modelo_degrada_sem_inventar(client, monkeypatch):
-    import telegram_channel.llm as llm
+    import athena.llm as llm
 
     def fake_chat(prompt: str, system: str | None = None, **kwargs):
         raise RuntimeError("sem credencial")

@@ -80,6 +80,19 @@ def validate_against_schema(instance_path: Path, schema_path: Path) -> Validatio
     return ValidationResult(ok=not erros, target=instance_path, errors=tuple(erros))
 
 
+def validate_turn_instance(instance: dict[str, Any]) -> list[str]:
+    """Os erros de um TURNO contra o `turn.schema.json` — a **instancia**, nao o schema.
+
+    E o que fecha o DRIFT D-1: `validate_against_schema` so sabia validar um
+    *ficheiro*; um turno vivo e um dicionario, e nao um caminho.
+    """
+    try:
+        schema = load_json(paths.turn_schema_path())
+    except ContractError as exc:
+        return [str(exc)]
+    return schema_errors(instance, schema)
+
+
 def check_schema_is_valid(schema_path: Path) -> ValidationResult:
     """O proprio schema e um schema valido? (Draft 2020-12)"""
     try:

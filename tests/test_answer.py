@@ -93,9 +93,13 @@ def test_cliente_do_modelo_ausente_degrada_e_nao_levanta(monkeypatch):
     O `llm` quebrado e o cliente ausente sao dois modos de falha: o
     primeiro ja tinha prova; o segundo levantava `ModuleNotFoundError`
     para fora do `answer()`, quebrando a promessa de nao levantar.
+
+    ⚠️ **2026-11-04:** o cliente passou para dentro do pacote
+    (`athena.llm`) ⇒ o que se tira de `sys.modules` e `athena.llm` (e nao
+    `telegram_channel`) ⇒ e o `except` continua a apanhar o `ImportError`.
     """
     psg = passages([_Candidate("a.md")])
-    monkeypatch.setitem(sys.modules, "telegram_channel", None)
+    monkeypatch.setitem(sys.modules, "athena.llm", None)
 
     res = answer("q", psg)
     assert res.text == ""

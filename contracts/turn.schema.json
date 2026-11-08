@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/matheusmendes720/athena/contracts/turn.schema.json",
   "title": "Turn record — camada de memória M1",
-  "description": "Um registro por turno de Athena. Append-only: um turno errado vira uma entrada nova que o corrige, nunca uma edicao. Este schema NAO valida contra um runtime real ainda (v0, 2026-10-26) — a validacao de forma vem com a W4.",
+  "description": "Um registro por turno de Athena. Append-only: um turno errado vira uma entrada nova que o corrige, nunca uma edicao. Desde 2026-11-02 o runtime produce um Turn que satisfaz este schema (ADR-0039 D2) e a validacao de INSTANCIA corre em `athena.gate` — nao apenas a de documento.",
   "type": "object",
   "additionalProperties": false,
   "required": ["turn_id", "ts", "raw_query", "intent", "plan", "subgraph", "candidates", "grounding", "cost"],
@@ -94,15 +94,36 @@
       "items": { "type": "string" },
       "description": "Ancoras no formato 'caminho/nota.md#secao'."
     },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "anchor"],
+        "properties": {
+          "path": { "type": "string", "minLength": 1 },
+          "section": { "type": "string" },
+          "line": { "type": "integer", "minimum": 0 },
+          "anchor": { "type": "string", "minLength": 1, "description": "'caminho#secao' — a ancora do contrato." },
+          "evidence_hash": { "type": "string", "description": "sha256 do trecho lido — a VERSAO (ADR-0011 D2). Vazio = a citacao nao inventa hash." }
+        }
+      },
+      "description": "A evidencia citada, com a versao lida. E a MESMA forma do `data.evidence[]` do envelope: o Turn e a fonte, o envelope e a projecao."
+    },
     "grounding": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["verdict"],
+      "required": ["verdict", "level"],
       "properties": {
         "verdict": {
           "type": "string",
           "enum": ["grounded", "partially_grounded", "ungrounded", "needs_more_context", "stuck"],
           "description": "'ungrounded' => a resposta nao sai. 'stuck' => o bot admite que nao achou."
+        },
+        "level": {
+          "type": "string",
+          "enum": ["mechanical", "semantic"],
+          "description": "QUEM verificou o verdict. 'mechanical' => os ids citados existem nos trechos (a citacao EXISTE, mas nada garante que sustente a frase). 'semantic' => um chunk SUSTENTA a frase. A mesma palavra nunca muda de significado: o registo diz sempre quem verificou."
         },
         "unsupported": { "type": "array", "items": { "type": "string" }, "description": "Frases sem chunk que as sustente." },
         "coverage": { "type": "number", "minimum": 0, "maximum": 1, "description": "Fracao das frases com chunk de suporte." },
@@ -122,8 +143,19 @@
     },
     "degraded": {
       "type": "array",
+      "items": { "type": "string", "enum": ["motor", "indice", "bm25", "dense", "graph", "llm", "grounding"] },
+      "description": "O COMPONENTE que degradou neste turno. Nao e o gatilho de auto-cura (esse e 'healing') e nao e o nivel de servico (esse vive no envelope, no CONTRATO §3)."
+    },
+    "healing": {
+      "type": "array",
       "items": { "type": "string", "enum": ["SH-1", "SH-2", "SH-3", "SH-4"] },
-      "description": "Auto-cura acionada neste turno. A resposta ao usuario DEVE dizer que degradou."
+      "description": "O GATILHO de auto-cura acionado neste turno (as 4 superficies SH-1..SH-4). A resposta ao usuario DEVE dizer que degradou."
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": { "required": ["answer"], "properties": { "answer": { "type": "string" } } },
+      "then": { "required": ["citations", "evidence"] }
+    }
+  ]
 }

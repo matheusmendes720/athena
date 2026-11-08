@@ -363,13 +363,44 @@ def dedupe_files(files):
     return kept, len(files) - len(kept)
 
 
+def _checkpoint_existing(db_path):
+    """Fecha o indice antigo como ficheiro autossuficiente (best effort).
+
+    Um leitor que tenha o `index.sqlite` antigo aberto em modo WAL precisa do
+    `-wal` para ler correctamente. Promover por cima desse ficheiro **sem**
+    esvaziar o WAL deixaria esse leitor a ler um WAL que ja nao e seu ⇒
+    esvaziar primeiro, promover depois.
+    """
+    if not os.path.exists(db_path):
+        return
+    try:
+        con = sqlite3.connect(db_path)
+        try:
+            con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        finally:
+            con.close()
+    except sqlite3.Error:
+        pass  # best effort: um indice que nao abre nao impede a promocao
+
+
 def build(vault=VAULT, db_path="index.sqlite"):
-    if os.path.exists(db_path):
-        os.remove(db_path)
-    for ext in ("-wal", "-shm"):
-        if os.path.exists(db_path + ext):
-            os.remove(db_path + ext)
-    con = sqlite3.connect(db_path)
+    """Constroi o indice e **promove-o atomicamente**.
+
+    O rebuild faz-se para um ficheiro **temporario** e so substitui o indice
+    no fim (`os.replace`) ⇒ um rebuild que falhe a meio **deixa o indice
+    anterior a servir** ⇒ zero downtime por rebuild.
+
+    A versao anterior apagava o indice **antes** de construir ⇒ um rebuild
+    falhado deixava o servico **sem indice nenhum**. Era o defeito mais caro
+    do desenho da VPS (`docs/app-foundation/DESIGN-prod-vps-3-servicos-2-volumes.md`,
+    camada de falha **L4**) ⇒ ⇒ aqui o indice antigo vive enquanto o novo
+    se constroi.
+    """
+    tmp_path = db_path + ".building"
+    for stale in (tmp_path, tmp_path + "-wal", tmp_path + "-shm"):
+        if os.path.exists(stale):
+            os.remove(stale)
+    con = sqlite3.connect(tmp_path)
     try:
         import sqlite_vec
         con.enable_load_extension(True)
@@ -476,6 +507,17 @@ def build(vault=VAULT, db_path="index.sqlite"):
     build_s = time.perf_counter() - t0
     con.close()
 
+    # --- a promocao: atomica, e so agora ---------------------------------
+    # O indice antigo continua a servir durante TODO o rebuild: so este
+    # `os.replace` troca o ficheiro, e e atomico no mesmo sistema de
+    # ficheiros ⇒ nao ha janela em que o ficheiro nao existe.
+    _checkpoint_existing(db_path)
+    os.replace(tmp_path, db_path)
+    for suffix in ("-wal", "-shm"):
+        stale = db_path + suffix
+        if os.path.exists(stale):
+            os.remove(stale)
+
     print(f"notes={len(files)} chunks={total_chunks} edges={edges} build={build_s:.0f}s")
     for suffix in ("", "-wal", "-shm"):
         p = db_path + suffix
@@ -564,7 +606,7 @@ def rrf(rank_lists, k: int = RRF_K) -> dict:
     return scores
 
 
-def graph_arm(con, seed_note_ids, hops=GRAPH_HOPS, max_seeds=GRAPH_MAX_SEEDS):
+def graph_arm(con, seed_note_ids, hops=GRAPH_HOPS, max_seeds=GRAPH_MAX_SEEDS, stats=None):
     """Wikilink expansion. Returns {note_id: hop_distance} for notes reachable
     from the seeds.
 
@@ -574,25 +616,39 @@ def graph_arm(con, seed_note_ids, hops=GRAPH_HOPS, max_seeds=GRAPH_MAX_SEEDS):
       - `GRAPH_MAX_NOTES` caps the total expansion size, because the
         frontier cap alone still allowed 142 reachable notes from 12 seeds
         when several seeds were hub-adjacent.
+
+    `stats` (opcional) recebe `edges_traversed` e `notes_reached` — a contagem
+    que o motor **ja faz** e que a casca expunha como `0` literal.
     """
     seen = set(seed_note_ids)
     frontier = list(seed_note_ids)[:max_seeds]
     out = {}
+    edges_seen = 0
+    hub_capped = len(seed_note_ids) > max_seeds
     for hop in range(1, hops + 1):
         if not frontier or len(out) >= GRAPH_MAX_NOTES:
             break
         ph = ",".join("?" * len(frontier))
         nxt = []
-        for (nid,) in con.execute(
-                f"SELECT DISTINCT dst_id FROM edges WHERE src_id IN ({ph}) "
-                "AND dst_id IS NOT NULL", frontier):
+        rows = con.execute(
+            f"SELECT DISTINCT dst_id FROM edges WHERE src_id IN ({ph}) "
+            "AND dst_id IS NOT NULL", frontier).fetchall()
+        for (nid,) in rows:
+            edges_seen += 1
             if nid not in seen:
                 seen.add(nid)
                 out[nid] = hop
                 nxt.append(nid)
                 if len(out) >= GRAPH_MAX_NOTES:
+                    hub_capped = True
                     break
+        if len(nxt) > max_seeds:
+            hub_capped = True
         frontier = nxt[:max_seeds]
+    if stats is not None:
+        stats["edges_traversed"] = edges_seen
+        stats["notes_reached"] = len(out)
+        stats["hub_capped"] = hub_capped
     return out
 
 
@@ -623,7 +679,8 @@ def search(con, q: str, qvec=None, k=10, weights=(5.0, 1.0)):
             f"SELECT id, note_id FROM chunks WHERE id IN ({ph})", top_ids))
     seeds = list({chunk_note[c] for c in top_ids if c in chunk_note})
     t2 = time.perf_counter()
-    gnotes = graph_arm(con, seeds)
+    gstats: dict = {}
+    gnotes = graph_arm(con, seeds, stats=gstats)
     t_graph = (time.perf_counter() - t2) * 1000
 
     # every chunk of a graph-expanded note becomes a weak candidate
@@ -643,7 +700,7 @@ def search(con, q: str, qvec=None, k=10, weights=(5.0, 1.0)):
     if ranked:
         ph = ",".join("?" * len(ranked))
         hyd = {r[0]: r for r in con.execute(
-            f"SELECT c.id, c.note_id, n.path, c.heading, c.text, c.offset "
+            f"SELECT c.id, c.note_id, n.path, c.heading, c.text, c.offset, c.content_hash "
             f"FROM chunks c JOIN notes n ON n.id=c.note_id WHERE c.id IN ({ph})",
             [c for c, _ in ranked])}
         for cid, score in ranked:
@@ -654,12 +711,25 @@ def search(con, q: str, qvec=None, k=10, weights=(5.0, 1.0)):
                 "chunk_id": cid, "note_id": r[1], "path": r[2], "heading": r[3],
                 "text": r[4], "offset": r[5], "rrf_score": round(score, 6),
                 "from_graph": cid in gchunks,
+                # o rank de CADA braco (1-based; null = o braco nao trouxe o
+                # chunk). Os tres bracos partilham o espaco de chaves do
+                # chunk_id (o `fts_chunk` tem content_rowid='id') ⇒ o rank e
+                # sempre sobre o MESMO chunk, nunca uma contagem paralela.
+                "rank_bm25": bm[cid][0] if cid in bm else None,
+                "rank_dense": vec[cid][0] if cid in vec else None,
+                "rank_graph": gchunks[cid][0] if cid in gchunks else None,
+                # a VERSAO lida: sha256(texto_do_chunk)[:16], calculado na
+                # construcao do indice. Se o texto mudar, o hash muda.
+                "content_hash": r[6],
             })
     return results, {
         "bm25_ms": round(t_bm, 2), "vector_ms": round(t_vec, 2),
         "graph_ms": round(t_graph, 2),
         "total_ms": round((time.perf_counter() - t0) * 1000, 2),
         "bm25_hits": len(bm), "vector_hits": len(vec), "graph_notes": len(gnotes),
+        "edges_traversed": gstats.get("edges_traversed", 0),
+        "graph_notes_reached": gstats.get("notes_reached", 0),
+        "seeds": len(seeds),
     }
 
 
