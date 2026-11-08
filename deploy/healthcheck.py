@@ -49,7 +49,10 @@ def main(argv: list[str]) -> int:
     }
 
     try:
-        with urllib.request.urlopen(url, timeout=5) as response:  # noqa: S310
+        # ⚠️ `urlopen` com timeout e sobre um URL do proprio servico
+        # (loopback por omissao) — deliberado, e o `S310` esta nas
+        # `per-file-ignores` do ruff (as regras `S` nao estao em `select`).
+        with urllib.request.urlopen(url, timeout=5) as response:
             body = json.loads(response.read().decode("utf-8"))
     except (urllib.error.URLError, TimeoutError, ValueError) as exc:
         print(f"healthcheck: nao respondeu — {type(exc).__name__}: {exc}", file=sys.stderr)

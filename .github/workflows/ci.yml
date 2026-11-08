@@ -81,10 +81,10 @@ jobs:
         run: python ci/baseline-check.py --self-test
 
       - name: ruff
-        run: python ci/baseline-check.py ruff --paths src tests
+        run: python ci/baseline-check.py ruff --paths src tests ci deploy
 
       - name: mypy
-        run: python ci/baseline-check.py mypy --paths src --config pyproject.toml
+        run: python ci/baseline-check.py mypy --paths src ci deploy --config pyproject.toml
 
   drift:
     name: O gate de drift — o contrato não divergiu
@@ -144,4 +144,11 @@ jobs:
       # sintaxe é verificada aqui, e não só quando o contentor já está em
       # produção e o `deploy.sh` já falhou a meio.
       - name: a sintaxe dos scripts do deploy
-        run: bash -n deploy/deploy.sh && bash -n deploy/preflight.sh
+        # ⚠️ **todos** os `deploy/*.sh`: o `job.sh` / `sync-job.sh` tambem
+        # correm **no host** (como cron) ⇒ ⇒ a sintaxe deles tambem e
+        # do produto ⇒ ⇒ verificar so o `deploy.sh` deixava dois scripts
+        # por verificar.
+        run: |
+          set -euo pipefail
+          for f in deploy/*.sh; do bash -n "$f"; done
+          echo "✅ a sintaxe dos scripts do deploy esta valida"

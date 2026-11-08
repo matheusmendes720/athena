@@ -2,7 +2,7 @@
   "measured_at": "2026-11-08",
   "measured_by": "python ci/baseline-check.py <tool> --paths <alvos> --emit-fingerprint",
   "measured_on": "PC flytwist (Windows 11, Python 3.11.16) e CI (ubuntu-latest, Python 3.11.18)",
-  "note": "A CI e a **arbitra**: e o ambiente que serve. O `known` abaixo e o **maximo por chave** observado nos dois ambientes ⇒ ⇒ um ambiente com MENOS erros e uma melhoria (verde); um ambiente com MAIS e divida nova (vermelho, e o gate NOMEIA a chave). As versoes das dependencias que a medicao usou estao em `ci/constraints-ci.txt` ⇒ ⇒ o portao nao se move com o dia.",
+  "note": "A CI e a **arbitra**: e o ambiente que serve. O `known` abaixo e o **maximo por chave** observado nos dois ambientes ⇒ ⇒ um ambiente com MENOS erros e uma melhoria (verde); um ambiente com MAIS e divida nova (vermelho, e o gate NOMEIA a chave). As versoes das dependencias que a medicao usou estao em `ci/constraints-ci.txt` ⇒ ⇒ o portao nao se move com o dia. ⇒ ⇒ **2026-11-08 (tarde):** o ambito foi alargado a `ci` e `deploy` (o codigo que a CI executa e o codigo que corre no host) ⇒ ⇒ medido antes de alargar: **0** erro novo ⇒ ⇒ o baseline **nao mudou**.",
   "tool_versions": {
     "ruff": "0.15.16",
     "mypy": "2.3.1"
@@ -14,8 +14,17 @@
     "mypy": 7
   },
   "scope": {
-    "ruff": ["src", "tests"],
-    "mypy": ["src"]
+    "ruff": [
+      "src",
+      "tests",
+      "ci",
+      "deploy"
+    ],
+    "mypy": [
+      "src",
+      "ci",
+      "deploy"
+    ]
   },
   "known": {
     "ruff": {

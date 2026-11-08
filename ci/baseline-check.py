@@ -64,6 +64,18 @@ from pathlib import Path
 #: Onde vive o baseline (relativo à raiz do repo).
 BASELINE_RELPATH = "ci/baseline.json"
 
+#: O codigo de saida com que a ferramenta **falhou** (ou seja: **nao
+#: mediu**). O `ruff` e o `mypy` saem `0` quando nao ha erros e `1` quando
+#: ha; o que mede e `>= 2` (config invalida, ferramenta em falta,
+#: argumento errado).
+TOOL_FAILURE_EXIT = 2
+
+#: A raiz que o portao mede: **o repo em que o portao vive** — e nao o
+#: directorio de quem o chama. Assim o portao mede a mesma arvore de
+#: qualquer lado, e deixa de falhar com um "nao ha baseline" a apontar
+#: para uma arvore que nao e a dele.
+DEFAULT_REPO_ROOT = Path(__file__).resolve().parents[1]
+
 #: As linhas de resumo que as ferramentas imprimem.
 #:
 #:   ruff  → "Found 9 errors."
@@ -157,7 +169,9 @@ def compare(current: Counter, known: dict) -> tuple[list[str], list[str]]:
     return new, improved
 
 
-def run_tool(tool: str, paths: list[str], config: str | None, repo_root: Path) -> str:
+def run_tool(
+    tool: str, paths: list[str], config: str | None, repo_root: Path
+) -> tuple[str, int]:
     """Corre a ferramenta e devolve a saida (stdout + stderr).
 
     ⚠️ A ferramenta é invocada **pelo interpretador que corre este script**
@@ -192,10 +206,16 @@ def run_tool(tool: str, paths: list[str], config: str | None, repo_root: Path) -
             *(["--config-file", config] if config else []),
             *paths,
         ]
-    completed = subprocess.run(  # noqa: S603
+    # ⚠️ `subprocess.run` com uma lista de argumentos (sem shell) é
+    # deliberado: o portão chama a ferramenta com `sys.executable -m`.
+    completed = subprocess.run(
         command, cwd=repo_root, capture_output=True, text=True, check=False
     )
-    return (completed.stdout or "") + (completed.stderr or "")
+    # O **codigo de saida** viaja com a saida: e ele que diz se a
+    # ferramenta **mediu** ou se **falhou**. Sem ele, uma ferramenta que
+    # nao corre produz "zero erros" — que o portao leria como "a divida
+    # desceu".
+    return (completed.stdout or "") + (completed.stderr or ""), completed.returncode
 
 
 # --------------------------------------------------------------------------
@@ -328,8 +348,8 @@ def self_test() -> int:
             encoding="utf-8",
         )
 
-        def fake_same(*_args: object, **_kwargs: object) -> str:
-            return _MYPY_SAMPLE
+        def fake_same(*_args: object, **_kwargs: object) -> tuple[str, int]:
+            return _MYPY_SAMPLE, 0
 
         run_tool = fake_same
         try:
@@ -350,7 +370,7 @@ def self_test() -> int:
             f"rc={rc}",
         )
 
-        def fake_extra(*_args: object, **_kwargs: object) -> str:
+        def fake_extra(*_args: object, **_kwargs: object) -> tuple[str, int]:
             # ⇒ ⚠️ **um** so resumo: o `mypy` real imprime um; dois resumos
             # ⇒ ⇒ fariam o portão ler o primeiro e acusar o fingerprint de
             # ⇒ ⇒ perder erros (foi assim que o self-test o apanhou).
@@ -359,7 +379,7 @@ def self_test() -> int:
                 'src\\hefesto\\roles.py:200: error: b  [dict-item]\n'
                 'src\\hefesto\\channel.py:45: error: c  [import-not-found]\n'
                 "Found 3 errors in 2 files (checked 41 source files)\n"
-            )
+            ), 0
 
         run_tool = fake_extra
         try:
@@ -377,6 +397,31 @@ def self_test() -> int:
         check(
             "fim-a-fim: o portão vermelho quando ha um erro a mais",
             rc == 1,
+            f"rc={rc}",
+        )
+
+        # **O caso que o portão vai encontrar**: a ferramenta que nao
+        # mediu. A saida nao tem nenhum erro — e o portao que leria
+        # "zero erros" como "a divida desceu".
+        def fake_broken(*_args: object, **_kwargs: object) -> tuple[str, int]:
+            return ("mypy: error: Cannot find config file\n", 2)
+
+        run_tool = fake_broken
+        try:
+            rc = main(
+                [
+                    "mypy",
+                    "--baseline",
+                    str(baseline_path),
+                    "--repo-root",
+                    str(tmp_path),
+                ]
+            )
+        finally:
+            run_tool = original
+        check(
+            "a ferramenta que nao mede ⇒ o portão falha fechado",
+            rc == 2,
             f"rc={rc}",
         )
 
@@ -398,7 +443,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--paths", nargs="+", default=["src"], help="os alvos")
     parser.add_argument("--config", default=None, help="o ficheiro de config")
     parser.add_argument("--baseline", default=BASELINE_RELPATH)
-    parser.add_argument("--repo-root", default=".")
+    parser.add_argument("--repo-root", default=str(DEFAULT_REPO_ROOT))
     parser.add_argument(
         "--emit-fingerprint",
         action="store_true",
@@ -440,7 +485,27 @@ def main(argv: list[str] | None = None) -> int:
     # ⇒ ⇒ portão mediria uma versao diferente da que o baseline mediu.
     # ⇒ ⇒ Medido 2026-11-08: com o `PATH` a resolver para o `ruff` global,
     # ⇒ ⇒ o gate media 0.15.16 enquanto o venv tinha outra coisa.
-    output = run_tool(args.tool, args.paths, args.config, repo_root)
+    output, tool_code = run_tool(args.tool, args.paths, args.config, repo_root)
+
+    # A ferramenta tem de ter MEDIDO. O `ruff` e o `mypy` saem `0` quando
+    # nao ha erros e `1` quando ha: um codigo >= 2 e a ferramenta a FALHAR
+    # (config invalida, ferramenta em falta, argumento errado). Nesse caso
+    # a medicao e "zero erros" — e o portao leria isso como "a divida
+    # desceu". Medido 2026-11-08: com o `--config` a apontar para um
+    # ficheiro que nao existe, o `mypy` saiu 2 e o portao declarava 21
+    # melhorias, em VERDE. Um verde assente numa medicao que nunca existiu
+    # e pior do que um vermelho: e um verde que ninguem pode reproduzir.
+    if tool_code >= TOOL_FAILURE_EXIT:
+        print(
+            f"[baseline] ⛔ {args.tool} nao mediu: saiu {tool_code} — isto nao "
+            f"e a divida a descer, e a ferramenta a falhar — o portao falha "
+            f"fechado (nao ha medicao para comparar)",
+            file=sys.stderr,
+        )
+        for line in output.strip().splitlines()[-20:]:
+            print(f"  · {line}", file=sys.stderr)
+        return 2
+
     collect = ruff_errors if args.tool == "ruff" else mypy_errors
 
     errors = collect(output, repo_root)
@@ -516,7 +581,7 @@ def main(argv: list[str] | None = None) -> int:
         f"(+{total - int(max_errors)})",
         file=sys.stderr,
     )
-    for key, line in errors:
+    for _key, line in errors:
         print(f"  · {line}", file=sys.stderr)
     return 1
 
