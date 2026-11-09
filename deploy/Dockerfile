@@ -63,6 +63,21 @@ COPY eval/ /app/eval/
 COPY deploy/healthcheck.py /app/deploy/healthcheck.py
 COPY README.md /app/README.md
 
+# ⚠️ **O portão do braço denso entra na imagem.** Medido a 2026-11-09: o
+# `Turn` devolvia `degraded: ["dense"]` em **todos** os turnos e ninguém sabia
+# se a causa era o provider, a dimensão, a extensão ou o índice **vazio** —
+# quatro causas com o mesmo sintoma. ⇒ o portão mede as três e compara com uma
+# **declaração** versionada (`ci/dense-arm.json`), que também entra na imagem
+# ⇒ ⇒ o CD pode correr o portão **dentro do contentor** e reprovar quando o
+# estado deixar de bater com a declaração (ou quando alguém declarar o braço
+# ligado e ele não estiver).
+#
+# ⇒ **dois ficheiros, versionados**: o portão (`ci/check-dense-arm.py`) e a
+# declaração (`ci/dense-arm.json`). O `ci/` inteiro **não** vai para a imagem
+# (os auto-testes são da CI, não do runtime).
+COPY ci/check-dense-arm.py /app/ci/check-dense-arm.py
+COPY ci/dense-arm.json /app/ci/dense-arm.json
+
 # ⚠️ O `pyproject.toml` tem de estar **também** em `/app`: o `pip install .`
 # ⚠️ abaixo corre no workdir ⇒ ⇒ sem ele aqui, o build morre com
 # ⚠️ `Directory '.' is not installable. Neither 'setup.py' nor

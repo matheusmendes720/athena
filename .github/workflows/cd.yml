@@ -172,3 +172,65 @@ jobs:
             echo "⛔ o host responde, mas o healthcheck não devolveu 2xx — o serviço não está a servir"
             exit 1
           fi
+          # ⚠️ **O veredito mede uma segunda superfície: o braço denso.**
+          #
+          # Medido a 2026-11-09: o `/health` devolvia 200 e o `Turn` devolvia
+          # `degraded: ["dense"]` em **todos** os turnos — e ninguém sabia se a
+          # causa era o provider, a dimensão, a extensão ou o índice **vazio**.
+          # ⇒ o `/health` mede o **plano de dados**; o portão do braço denso
+          # mede o **estado declarado** (extensão · vectores · dimensão) contra
+          # a declaração versionada (`ci/dense-arm.json`).
+          #
+          # ⇒ ⇒ **é este passo que impede um "verde" com o dense calado**:
+          # se o estado deixar de bater com a declaração, o CD reprova.
+          if ! timeout 60 ssh -i ~/.ssh/deploy_key -p "${PORT}" \
+              -o StrictHostKeyChecking=accept-new -o BatchMode=yes \
+              -o ConnectTimeout=15 \
+              "${USER_NAME}@${HOST}" \
+              "docker exec athena-api-1 python /app/ci/check-dense-arm.py"; then
+            # ⚠️ **Duas causas, duas mensagens.** O portão não estar na imagem
+            # é o **deploy** que não actualizou (a imagem antiga continua a
+            # correr); o portão reprovar é o **estado** que não bate com a
+            # declaração. A mesma mensagem para causas diferentes é a falha
+            # silenciosa que o repo proíbe.
+            if ! timeout 30 ssh -i ~/.ssh/deploy_key -p "${PORT}" \
+                -o StrictHostKeyChecking=accept-new -o BatchMode=yes \
+                -o ConnectTimeout=15 \
+                "${USER_NAME}@${HOST}" \
+                "docker exec athena-api-1 test -f /app/ci/check-dense-arm.py"; then
+              echo "⛔ a imagem em serviço não tem o portão do braço denso — o deploy não actualizou a imagem"
+            else
+              echo "⛔ o portão do braço denso reprovou — o estado medido não bate com a declaração"
+              echo "   (o 'degraded: dense' é o sintoma; a declaração é o porquê)"
+            fi
+            exit 1
+          fi
+          # ⚠️ **O canal também é parte do veredicto.**
+          #
+          # Medido 2026-11-09: este passo media **só** a `api` ⇒ ⇒ declarava
+          # **verde** com o canal **mudo** ⇒ ⇒ e nada na CI dizia nada. Um portão
+          # que mede uma superfície julga as outras, e a superfície que falta é
+          # a que o dono usa (é pelo Telegram que se fala com a Athena).
+          #
+          # ⚠️ **O portão é um ficheiro versionado, e corre no host** — o mesmo
+          # registo do `preflight.sh`: *"um comando inline escrito na CI não se
+          # revê, não se testa localmente"*. O `deploy/` foi copiado para o host
+          # no passo anterior ⇒ ⇒ o `deploy/bot-health.sh` já está lá.
+          #
+          # ⚠️ **Aqui vai em modo `exigido=1`** — o token do `@athenas8bot` tem
+          # dono **na caixa** (decisão do dono, 2026-11-09) ⇒ ⇒ o `bot` **tem**
+          # de estar de pé ⇒ ⇒ e a **ausência** dele é **falha**, não o estado
+          # esperado. (O outro produto, o Hefesto, usa o **mesmo** portão com
+          # `exigido=0` — lá a ausência é o estado esperado, e o portão diz
+          # isso com todas as letras.)
+          #
+          # ⚠️ **O prazo é maior que o da api** (150 s): o portão espera o
+          # contentor ficar `healthy` (até 90 s) e só depois lê o log.
+          if ! timeout 150 ssh -i ~/.ssh/deploy_key -p "${PORT}" \
+              -o StrictHostKeyChecking=accept-new -o BatchMode=yes \
+              -o ConnectTimeout=15 \
+              "${USER_NAME}@${HOST}" \
+              "cd /srv/athena && bash deploy/bot-health.sh deploy/compose.yml bot 1"; then
+            echo "⛔ a API responde, mas o CANAL não está saudável — o deploy não é verde"
+            exit 1
+          fi

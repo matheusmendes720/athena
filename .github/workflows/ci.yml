@@ -130,6 +130,30 @@ jobs:
             --docs contracts/vendor \
             --baseline ci/code-drift-baseline.json
 
+  dense:
+    name: O portão do braço denso — o estado declarado bate com o medido?
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      # ⚠️ **O portão mede-se a si próprio** — o mesmo registo dos outros
+      # portões do repo. Medido a 2026-11-09: o `Turn` devolvia
+      # `degraded: ["dense"]` em **todos** os turnos, e ninguém sabia se a causa
+      # era o provider, a dimensão, a extensão `vec0` ou o índice **vazio** —
+      # quatro causas com o mesmo sintoma. ⇒ o portão mede as três e compara
+      # com a **declaração** versionada (`ci/dense-arm.json`).
+      #
+      # ⇒ e a declaração nasce **com o estado de hoje**, medido na caixa:
+      # `vec_chunk` = **0 vectores** contra 13.109 chunks ⇒ o braço denso
+      # está desligado, e o portão passa **porque está declarado** — não
+      # porque o gate não mede.
+      - name: o auto-teste do portão do braço denso
+        run: python ci/check-dense-arm-selftest.py
+
   compose:
     name: O compose é válido
     runs-on: ubuntu-latest
@@ -178,6 +202,30 @@ jobs:
       # de desistir antes do prazo.
       - name: o auto-teste da saúde do contentor
         run: python ci/wait-healthy-selftest.py
+
+      # ⚠️ **O portão do CANAL — a superfície que faltava ao veredicto.**
+      # O `cd.yml` media **só** a `api` ⇒ ⇒ declarava verde com o canal **mudo**
+      # ⇒ ⇒ e nada na CI dizia nada. Um portão que mede uma superfície julga as
+      # outras, e a superfície que falta é a que o dono usa (é pelo Telegram que
+      # se fala com a Athena).
+      #
+      # ⚠️ **E o `bot-health.py` não chega** — o próprio docstring dele diz que
+      # NÃO prova que o `getUpdates` acontece: *"um segundo poller com o mesmo
+      # token daria `409 Conflict` e derrubaria o processo — esse modo de falha
+      # ve-se no **log**, nao aqui."* ⇒ ⇒ o portão tem de ler o **log**.
+      #
+      # ⚠️ **E o auto-teste apanhou o meu próprio portão:** a primeira versão
+      # procurava "409 Conflict" no log ⇒ ⇒ e o `aiogram` **nunca** escreve o
+      # código HTTP ⇒ ⇒ o conflito passava despercebido ⇒ ⇒ o portão passava
+      # verde com o canal a brigar. O marcador certo é o **nome da classe**
+      # (`TelegramConflictError`), medido no `aiogram` 3.31 na VPS.
+      #
+      # ⚠️ **E o mesmo portão serve os dois produtos, com expectativas
+      # opostas** (`exigido=1` aqui, `exigido=0` no Hefesto) ⇒ ⇒ o auto-teste
+      # prova os **dois** modos: a ausência nunca é um verde mudo — ou é a
+      # ausência **esperada** (e diz-se), ou é **falha** (e diz-se).
+      - name: o auto-teste do portão do canal
+        run: python ci/bot-health-selftest.py
 
       # ⚠️ **O portão que faltava: a credencial do provider.**
       #
