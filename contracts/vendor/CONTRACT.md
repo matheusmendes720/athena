@@ -18,6 +18,14 @@
 > do repo vale: *quando o código e a spec discordam, a spec ganha*. ⇒ **o portão que
 > fecha esta secção é o gate de drift** (D-5 do ADR-0040), que ⛔ **ainda não existe**.
 >
+> ✅ **Re-medido 2026-11-09 — o catch-up começou, e é parcial:** o `/v1/ws` **existe no
+> `hefesto`** (`hefesto/src/hefesto/service.py:125`) e o `websockets` **está declarado**
+> (`hefesto/pyproject.toml:23`) ⇒ ⇒ medido ao vivo (`hefesto/ops/provar-ws.py`): sem bearer
+> ⇒ **401** · com bearer ⇒ **1 frame** `{"type":"hello","payload":{envelope}}` · 2.º cliente
+> do mesmo token ⇒ **409** · token na query string ⇒ **401**. ⇒ ⚠️ **o que continua atrás:**
+> o `/v1/ws` da **Athena**, o **protocolo WS versionado** (`ws-protocol.schema.json` + o gate
+> de drift por hash, D-5) e o **TUI Go**.
+>
 > ⚠️ **Topologia (decisão do dono, 2026-11-04).** Este PC **deixa de ser o host de produto**: passa a ser o **cockpit** — opera, transporta e guarda o substrato. Os produtos (`hefesto/` · `athena/` · `telegram/`) migram **inteiros** para repos cloud-native num servidor **Linux** dedicado (`docs/adr/ADR-0040-produtos-cloud-native-em-repos-proprios.md`, D-1..D-12). **Medido 2026-11-05:** a migração **ainda não aconteceu** — os três produtos continuam aqui, o VPS `167.233.192.242:22` não responde, e 9 das 10 rotas do tailnet dão **502**. Canónico: `docs/DESIGN-SYSTEM.html` §L10.
 >
 > **O sujeito do contrato muda; a forma, não.** Duas apps, **um** site. Este
@@ -94,7 +102,7 @@ Envelope único, para as duas apps:
 | `/v1/artifacts/{artifact_id}` | GET | ❌ | ✅ | um artefacto |
 | `/v1/diff/{artifact_id}` | GET | ❌ | ✅ | o diff de um artefacto |
 | `/v1/events` | GET (SSE) | ✅ | ❌ | ⚠️ **sai de circulação** — o progresso passa ao `/v1/ws` (ADR-0044 D-1). ⚠️ medido 2026-11-08: **ninguém** consumia esta rota |
-| `/v1/ws` | WS (upgrade) | ⛔ | ⛔ | **a** superfície assíncrona: progresso e comando assíncrono (ADR-0044 D-1 · D-2). ⛔ **não implementada** |
+| `/v1/ws` | WS (upgrade) | ⛔ | ✅ | **a** superfície assíncrona: progresso e comando assíncrono (ADR-0044 D-1 · D-2). ⚠️ **no Hefesto existe desde 2026-11-09** — o handshake recusa **401** (bearer ausente/errado, e **nunca** na query string) e **409** (um token ⇒ uma sessão); com bearer ⇒ **1 frame** `{"type":"hello","payload":{envelope}}`. ⚠️ **na Athena continua ⛔** |
 
 ⚠️ **O envelope é o contrato comum; as rotas NÃO são.** Este documento **dizia** que as
 duas apps implementavam a mesma lista — e a medição de **2026-11-08** mostra que a

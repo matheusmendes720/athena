@@ -107,6 +107,7 @@ python tools/contract-drift-check.py --self-test
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -122,7 +123,7 @@ from typing import Any
 #: A versão do portão. Vai no manifesto ⇒ **a cópia do portão também é
 #: governada** (e por isso uma actualização do portão obriga a re-vendar).
 GATE_NAME = "contract-drift-check"
-GATE_VERSION = "1.0.0"
+GATE_VERSION = "1.1.1"
 
 #: O ficheiro do manifesto, relativo à raiz do repo de produto.
 MANIFEST_RELPATH = "contracts/MANIFEST.json"
@@ -134,7 +135,77 @@ MANIFEST_RELPATH = "contracts/MANIFEST.json"
 VENDORED_FILES: tuple[tuple[str, str], ...] = (
     ("contracts/vendor/CONTRACT.md", "docs/app-foundation/CONTRACT.md"),
     ("contracts/vendor/product.md", "product.md"),
+    #: ⚠️ **O PROTOCOLO WS** — o artefacto versionado do `ws.v1` (a D-5 da
+    #: ADR-0044). A raiz do schema valida o que um produto **emite**; o
+    #: `#/$defs/frame` valida o que um cliente **aceita**. Vai para **os dois**
+    #: produtos ⇒ ⇒ uma entrada na lista, dois destinos — e o portao passa a
+    #: medir a **forma** (o schema) e o **hash** (a copia) do mesmo ficheiro.
+    ("contracts/vendor/ws-protocol.schema.json", "ws-protocol.schema.json"),
 )
+
+#: ⚠️ **O CÓDIGO herdado como dependência versionada** — a promessa da
+#: [ADR-0040 D-5], que **não tinha instrumento**.
+#:
+#: A D-5 é explícita sobre **o quê** se herda:
+#:
+#: > *"Os contratos **C-1..C-6**, o template de ADR, o template de SKILL.md e a
+#: > pipeline *use case → REQ → spec → código → gate → prova* **não** são lidos
+#: > por URL nem por caminho de outro repo. São **copiados como dependência
+#: > versionada**, com a versão declarada, e um gate prova que a cópia não
+#: > divergiu."* — e o título da decisão é *"O que se herda é o **método**, não
+#: > o código"*.
+#:
+#: ⇒ ⚠️ **A primeira versão deste gate errou o enunciado**, e o erro só apareceu
+#: quando se foi ler a D-5 (2026-11-09): punha na lista o **motor de retrieval**
+#: (`athena/retrieval/vaultsearch.py`). O motor é **código de produto** — a
+#: D-5 não o herda, e a D-4 manda o substrato não carregar código de produto
+#: cloud-native. Pô-lo aqui seria o **contrário** da decisão.
+#:
+#: ⇒ O que entra é o **método**, medido como o que já é copiado para o produto:
+#:
+#: | artefacto | canónico | cópia no produto | medido 2026-11-09 |
+#: |---|---|---|---|
+#: | o portão | `bridge/scripts/contract-drift-check.py` | `tools/contract-drift-check.py` | ❌ divergente (1138 vs 1409 linhas) |
+#: | o template de SPEC | `<produto>/docs/specs/TEMPLATE.md` | `docs/specs/TEMPLATE.md` | ✅ idêntico — **fora do manifesto** |
+#: | a skill do loop | `hefesto/skills/ralph-loop/*` | `skills/ralph-loop/*` | ✅ idêntico — **fora do manifesto** |
+#:
+#: ⇒ e o que **não** entra, com a razão:
+#:
+#: * **o motor de retrieval** — é código de produto (D-5 herda o método);
+#: * **o molde `docs/TEMPLATE-stack-map.md`** — tem **8 ligações relativas**
+#:   para ficheiros do substrato (`./adr/ADR-0017…`, `./GLOSSARY.md`,
+#:   `./DESIGN-SYSTEM.html`) ⇒ copiá-lo sozinho para o produto criaria 8
+#:   ligações partidas. Fica como **lacuna declarada**, não como cópia
+#:   quebrada.
+#:
+#: ⇒ **Por produto.** A spec é do seu produto e a skill do loop é do Hefesto ⇒
+#: vendorizar a spec da Athena para o Hefesto seria meter um ficheiro alheio no
+#: repo. ⇒ a lista é por produto, e o portão do Hefesto mede-se a si próprio e
+#: o código que ele próprio herdou.
+#:
+#: ⚠️ **O portão mede-se a si próprio** — a cópia do portão é ela própria uma
+#: dependência versionada. Sem isto, o instrumento que guarda as cópias
+#: apodrece sem ninguém medir: foi exactamente o que se mediu (a cópia tinha
+#: 1138 linhas contra as 1409 do canónico).
+VENDORED_CODE: dict[str, tuple[tuple[str, str], ...]] = {
+    "athena": (
+        ("tools/contract-drift-check.py", "bridge/scripts/contract-drift-check.py"),
+        ("docs/specs/TEMPLATE.md", "athena/docs/specs/TEMPLATE.md"),
+    ),
+    "hefesto": (
+        ("tools/contract-drift-check.py", "bridge/scripts/contract-drift-check.py"),
+        ("docs/specs/TEMPLATE.md", "hefesto/docs/specs/TEMPLATE.md"),
+        ("skills/ralph-loop/SKILL.md", "hefesto/skills/ralph-loop/SKILL.md"),
+        (
+            "skills/ralph-loop/references/PROTOCOL.md",
+            "hefesto/skills/ralph-loop/references/PROTOCOL.md",
+        ),
+        (
+            "skills/ralph-loop/scripts/pi-mode.sh",
+            "hefesto/skills/ralph-loop/scripts/pi-mode.sh",
+        ),
+    ),
+}
 
 #: A raiz de rede. `raw.githubusercontent.com` serve o blob **exacto** do ref, que
 #: é o que o hash quer — e não o "latest" (que não é pinável).
@@ -195,11 +266,37 @@ def token() -> str:
     return ""
 
 
-def fetch_canonical(repo: str, ref: str, path: str) -> bytes:
+def fetch_canonical(repo: str, ref: str, path: str, fresh: bool = False) -> bytes:
     """Descarrega o blob do canónico **no ref exacto**.
 
     Falha fechada: um 404 ou uma rede morta **não** é "sem drift" — é erro.
+
+    ⚠️ **`fresh=True` muda de fonte: o topo do ramo vai pela API.**
+
+    Medido a 2026-11-09, e foi o pior defeito medido neste portão: o
+    `raw.githubusercontent.com` **serve uma cópia em cache do ramo**, e o
+    cache não é invalidado pelo push. Três leituras da mesma hora, com o
+    `main` já em `e2a75e8`:
+
+    | leitura | sha | quem está certo |
+    |---|---|---|
+    | `raw` + `Authorization: Bearer` | `8db1b1de8c86` | ❌ 3 commits atrasada |
+    | `raw` + `Authorization: token` | `43fc055f8662` | ❌ 1 commit atrasada |
+    | `raw` **@sha exacto** | `3ee76e2499bb` | ✅ |
+    | **`api` `contents?ref=main`** | `3ee76e2499bb` | ✅ |
+
+    ⇒ o nonce na query **não resolve** (o cache ignora a query) e o esquema
+    do `Authorization` só muda *quanto* o cache está atrasado. ⇒ o C3 — que
+    é o alarme que tem de tocar quando o método muda — podia dizer "sem
+    drift" com o canónico já advancementado. **Um alarme mudo é pior do que
+    um alarme irritante.**
+
+    ⇒ por isso: o **ref exacto** (um sha) continua pelo `raw` — o conteúdo é
+    endereçado pelo próprio sha e nunca envelhece — e o **topo do ramo** vai
+    pela **API**, que lê o repositório e não um cache.
     """
+    if fresh:
+        return _fetch_via_api(repo, ref, path)
     url = f"{RAW_BASE}/{repo}/{ref}/{path}"
     request = urllib.request.Request(url, headers={"User-Agent": GATE_NAME})
     auth = token()
@@ -215,6 +312,75 @@ def fetch_canonical(repo: str, ref: str, path: str) -> bytes:
         ) from exc
     except urllib.error.URLError as exc:
         raise RuntimeError(f"rede indisponível para {url}: {exc.reason}") from exc
+
+
+#: A raiz da API do GitHub — usada para o **topo do ramo**, que o `raw`
+#: serve de cache.
+API_BASE = "https://api.github.com"
+
+
+def _fetch_via_api(repo: str, ref: str, path: str) -> bytes:
+    """Lê o ficheiro na API do GitHub — o caminho **sem cache**.
+
+    ⚠️ A API devolve o conteúdo em base64 e **só até 1 MiB**; acima disso
+    vem `content: ""` e um `download_url`. O portão tem de **falhar fechado**
+    nesse caso (um ficheiro grande que não se lê é um alarme que não toca) —
+    mas pode-se descer pelo `download_url`, que é o mesmo objecto do `raw`
+    (e por isso **com cache**) ⇒ nesse caso o hash é o do **ref exacto**,
+    que não envelhece.
+    """
+    url = f"{API_BASE}/repos/{repo}/contents/{path}?ref={ref}"
+    request = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": GATE_NAME,
+            "Accept": "application/vnd.github+json",
+        },
+    )
+    auth = token()
+    if auth:
+        request.add_header("Authorization", f"Bearer {auth}")
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310
+            data = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        raise RuntimeError(
+            f"a API do canónico não respondeu: HTTP {exc.code} para {url} "
+            f"(o token de leitura está no limite? repo={repo} ref={ref})"
+        ) from exc
+    except urllib.error.URLError as exc:
+        raise RuntimeError(f"rede indisponível para {url}: {exc.reason}") from exc
+
+    if isinstance(data, dict) and data.get("encoding") == "base64" and data.get("content"):
+        return base64.b64decode(data["content"])
+    #: ⚠️ **Ficheiro grande (>1 MiB): a API não devolve o conteúdo.** O
+    #: `download_url` é o mesmo objecto do `raw` ⇒ **com cache** ⇒ não serve
+    #: para um ramo. ⇒ desce pelo **blob** (`git/blobs/{sha}`), que é
+    #: endereçado pelo conteúdo e não envelhece.
+    blob_sha = data.get("sha") if isinstance(data, dict) else None
+    if blob_sha:
+        blob_url = f"{API_BASE}/repos/{repo}/git/blobs/{blob_sha}"
+        request = urllib.request.Request(
+            blob_url,
+            headers={
+                "User-Agent": GATE_NAME,
+                "Accept": "application/vnd.github+json",
+            },
+        )
+        if auth:
+            request.add_header("Authorization", f"Bearer {auth}")
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310
+                blob = json.loads(response.read().decode("utf-8"))
+            return base64.b64decode(blob.get("content", ""))
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(
+                f"o blob do canónico não respondeu: HTTP {exc.code} para {blob_url}"
+            ) from exc
+    raise RuntimeError(
+        f"a API devolveu o ficheiro sem conteúdo: {path} @ {ref} "
+        f"(tipo={type(data).__name__})"
+    )
 
 
 # --------------------------------------------------------------------------
@@ -242,7 +408,13 @@ def check(
     ref = source["ref"]
     findings: list[dict[str, Any]] = []
 
-    for entry in manifest["files"]:
+    #: ⚠️ **O CÓDIGO entra na MESMA volta** — as mesmas três verificações
+    #: (C1 integridade local · C2 proveniência no ref declarado · C3 o canónico
+    #: moveu), com o mesmo formato de entrada. A ADR-0040 D-5 prometeu *"um
+    #: gate prova que a cópia não divergiu"* ⇒ o gate passa a prová-lo também
+    #: para o **código** e não só para os documentos.
+    entradas = list(manifest.get("files") or []) + list(manifest.get("code") or [])
+    for entry in entradas:
         local_rel = entry["local"]
         expected = entry["sha256"]
         local_path = repo_root / local_rel
@@ -333,7 +505,12 @@ def check(
         if check_latest and canonical_root is None and not offline:
             try:
                 actual_tip = sha256_bytes(
-                    fetch_canonical(repo_name, source.get("branch", "main"), entry["source_path"])
+                    fetch_canonical(
+                        repo_name,
+                        source.get("branch", "main"),
+                        entry["source_path"],
+                        fresh=True,
+                    )
                 )
             except RuntimeError as exc:
                 findings.append(
@@ -673,6 +850,7 @@ def check_citations(md_path: Path, repo_root: Path) -> list[dict[str, Any]]:
                     {
                         "code": "C5-CITATION-SYMBOL",
                         "file": f"{md_path.name}:{numero}",
+                        "symbol": simbolo,
                         "expected": simbolo,
                         "actual": None,
                         "message": (
@@ -689,6 +867,7 @@ def check_citations(md_path: Path, repo_root: Path) -> list[dict[str, Any]]:
                     {
                         "code": "C5-CITATION-MOVED",
                         "file": f"{md_path.name}:{numero}",
+                        "symbol": simbolo,
                         "expected": f"{rel}:{start}",
                         "actual": f"{rel}:{perto}",
                         "message": (
@@ -709,10 +888,22 @@ def check_citations(md_path: Path, repo_root: Path) -> list[dict[str, Any]]:
 def _finding_key(finding: dict[str, Any]) -> str:
     """A chave estável de um finding — é o que a baseline aceita.
 
-    ⚠️ A chave **não** inclui a linha do finding no ficheiro de origem (o
-    `md:12`), porque ela muda com qualquer edição do documento acima. Inclui o
-    alvo (`path:linha`) e o símbolo — que é o que o dono aceitou.
+    ⚠️ **A chave não pode conter nada que se mova.** A primeira versão era
+    `code|expected|actual`, e o `actual` de um `C5-CITATION-MOVED` é a linha
+    onde o símbolo está **hoje** ⇒ cada vez que alguém insere uma linha no
+    ficheiro citado, o *mesmo* drift ganha uma chave **nova** e a baseline
+    deixa de o reconhecer. Medido 2026-11-09: dois achados que estavam
+    aceites voltaram como "novos" só porque a árvore de trabalho tinha 32
+    ficheiros por commitar e as linhas tinham andado.
+
+    ⇒ a identidade é a **citação** (`path:start`) e o **símbolo**; o destino
+    (`actual`) é o diagnóstico, não a identidade.
+    ⇒ e a linha do documento (`md:12`) também não entra: ela muda com qualquer
+    parágrafo escrito acima.
     """
+    simbolo = finding.get("symbol")
+    if simbolo:
+        return f"{finding['code']}|{finding.get('expected')}|{simbolo}"
     return f"{finding['code']}|{finding.get('expected')}|{finding.get('actual')}"
 
 
@@ -730,6 +921,72 @@ def load_baseline(path: Path | None) -> set[str]:
     data = json.loads(path.read_text(encoding="utf-8"))
     aceites = data.get("accepted") or []
     return {str(item) for item in aceites}
+
+
+def _check_com_baseline(
+    manifest_path: Path,
+    repo_root: Path,
+    canonical_root: Path | None,
+    offline: bool,
+    check_latest: bool,
+    baseline_path: Path | None,
+) -> tuple[int, list[dict[str, Any]], list[dict[str, Any]]]:
+    """Corre o portão e separa o que é **novo** do que está **declarado**.
+
+    Devolve `(rc, novos, conhecidos)`. `rc` é 1 **só** se houver findings
+    novos — os conhecidos são impressos e **não** reprovam, porque um baseline
+    que esconde não é um baseline: é uma promessa de que alguém já olhou.
+    """
+    _rc, findings = check(
+        manifest_path,
+        repo_root,
+        canonical_root,
+        offline=offline,
+        check_latest=check_latest,
+    )
+    aceites = load_baseline(baseline_path)
+    novos = [f for f in findings if _finding_key(f) not in aceites]
+    conhecidos = [f for f in findings if _finding_key(f) in aceites]
+    return (1 if novos else 0), novos, conhecidos
+
+
+def _emit_baseline(destino: Path, findings: list[dict[str, Any]], product: str | None) -> None:
+    """Escreve a baseline com o que este portão encontra **agora**.
+
+    ⚠️ **Funde; não substitui.** A baseline é a **declaração acumulada** do
+    que foi olhado e aceite: declarar o drift de hoje não pode apagar a
+    declaração de ontem — e um ficheiro que se reescreve a cada corrida
+    perde a história, que é a parte útil (o `AGENTS.md` diz o mesmo do
+    `CORRECTION-LOG`: *a sequência de crenças erradas é a parte útil*).
+    """
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    ja_declarados: set[str] = set()
+    if destino.exists():
+        try:
+            ja_declarados = load_baseline(destino)
+        except (OSError, ValueError, json.JSONDecodeError):
+            ja_declarados = set()
+    chaves = sorted(ja_declarados | {_finding_key(f) for f in findings})
+    destino.write_text(
+        json.dumps(
+            {
+                "schema": 1,
+                "gate": f"{GATE_NAME} {GATE_VERSION}",
+                "product": product,
+                "note": (
+                    "os findings de drift aceites na data em que este ficheiro foi "
+                    "gerado; o portão reprova só os NOVOS. As chaves de ficheiro "
+                    "levam os dois hashes ⇒ mudar a cópia OU o canónico cria uma "
+                    "chave nova ⇒ a declaração tem de ser refeita."
+                ),
+                "accepted": chaves,
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
 
 
 def check_code(
@@ -761,7 +1018,9 @@ def check_code(
 # --------------------------------------------------------------------------
 
 
-def vendor(canonical_root: Path, target: Path, source_ref: str, repo_name: str) -> int:
+def vendor(
+    canonical_root: Path, target: Path, source_ref: str, repo_name: str, product: str | None = None
+) -> int:
     """Escreve a cópia + o manifesto no repo de produto. Devolve um rc.
 
     É idempotente: correr duas vezes dá o mesmo resultado. A **proveniência**
@@ -787,6 +1046,30 @@ def vendor(canonical_root: Path, target: Path, source_ref: str, repo_name: str) 
             }
         )
 
+    #: ⚠️ **O CÓDIGO entra com a mesma forma** — e com a **mesma máquina** de
+    #: verificação. A ADR-0040 D-5 diz que o código herdado é *"copiado como
+    #: dependência versionada, com a versão declarada"* ⇒ a versão declarada é
+    #: o sha256, e o gate que a verifica é o mesmo que verifica o contrato.
+    code_entries: list[dict[str, Any]] = []
+    for local_rel, source_rel in VENDORED_CODE.get(product or "", ()):
+        src = canonical_root / source_rel
+        if not src.exists():
+            print(f"[vendor] ⛔ o canónico não tem {source_rel}", file=sys.stderr)
+            return 2
+        dest = target / local_rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, dest)
+        data = src.read_bytes()
+        code_entries.append(
+            {
+                "local": local_rel,
+                "source_path": source_rel,
+                "sha256": sha256_bytes(data),
+                "bytes": len(data),
+                "lines": data.count(b"\n"),
+            }
+        )
+
     manifest = {
         "schema": 1,
         "gate": {
@@ -800,6 +1083,7 @@ def vendor(canonical_root: Path, target: Path, source_ref: str, repo_name: str) 
             "branch": "main",
         },
         "files": entries,
+        "code": code_entries,
     }
     manifest_path = target / MANIFEST_RELPATH
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
@@ -807,9 +1091,17 @@ def vendor(canonical_root: Path, target: Path, source_ref: str, repo_name: str) 
         json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )
 
-    print(f"[vendor] ✅ {len(entries)} ficheiros · manifesto em {MANIFEST_RELPATH}")
+    print(
+        f"[vendor] ✅ {len(entries)} documentos · {len(code_entries)} ficheiros de CÓDIGO "
+        f"· manifesto em {MANIFEST_RELPATH}"
+    )
     for entry in entries:
         print(f"  · {entry['local']:<38} {entry['sha256'][:12]}…  ← {entry['source_path']}")
+    for entry in code_entries:
+        print(
+            f"  · {entry['local']:<38} {entry['sha256'][:12]}…  ← {entry['source_path']}"
+            f"   (código herdado, D-5)"
+        )
     print(f"[vendor] proveniência: {repo_name}@{source_ref[:12]}…")
     return 0
 
@@ -841,9 +1133,30 @@ def self_test() -> int:
             "# contrato\nlinha 2\n", encoding="utf-8"
         )
         (canonical / "product.md").write_text("# producto\n", encoding="utf-8")
+        #: ⚠️ **O canónico de mentira tem de ter TUDO o que o `--vendor` exige.**
+        #: A lista dos documentos cresceu (o schema do protocolo WS entrou em
+        #: 2026-11-09) ⇒ um canónico de mentira incompleto faz o `--vendor`
+        #: falhar por falta de ficheiro, e o auto-teste mede o *erro do teste*,
+        #: não o portão. Foi o que aconteceu: o commit `0279375` deixou o
+        #: auto-teste vermelho sem oauto-teste dar conta.
+        (canonical / "ws-protocol.schema.json").write_text(
+            '{"$schema":"x"}\n', encoding="utf-8"
+        )
+        #: ⚠️ O canónico de mentira tem de ter **todo** o que o `--vendor` exige
+        #: — o gate de método (D-5) vendoriza o portão e o template de SPEC ⇒
+        #: um canónico de mentira incompleto faz o `--vendor` falhar por falta
+        #: de ficheiro e o auto-teste mede o *erro do teste*, não o portão.
+        (canonical / "bridge" / "scripts").mkdir(parents=True)
+        (canonical / "bridge" / "scripts" / "contract-drift-check.py").write_text(
+            "PORTÃO ORIGINAL\n", encoding="utf-8"
+        )
+        (canonical / "athena" / "docs" / "specs").mkdir(parents=True)
+        (canonical / "athena" / "docs" / "specs" / "TEMPLATE.md").write_text(
+            "TEMPLATE ORIGINAL\n", encoding="utf-8"
+        )
 
         # 1. re-vendar
-        rc = vendor(canonical, product, "deadbeef" * 5, "org/canonico")
+        rc = vendor(canonical, product, "deadbeef" * 5, "org/canonico", product="athena")
         if rc != 0:
             failures.append("o --vendor devolveu rc != 0")
         manifest_path = product / MANIFEST_RELPATH
@@ -996,7 +1309,112 @@ def _self_test_code() -> list[str]:
         if rc2 != 1 or not novos2:
             failures.append("sem baseline, o portão não reprovou o drift de código")
 
+        # ────────────────────────────────────────────────────────────────────
+        # O MÉTODO herdado: a cópia do template, e o portão a medir-se a si próprio
+        # ────────────────────────────────────────────────────────────────────
+        # ⚠️ **Este é o caso que o portão tinha de apanhar e não apanhava.**
+        # Medido a 2026-11-09: o manifesto vendorizava só os dois documentos ⇒
+        # o template de SPEC, a skill do loop e o **próprio portão** eram cópias
+        # soltas. E o portão já divergia (cópia 1138 linhas, canónico 1409). O
+        # instrumento que guardava as cópias estava a apodrecer sem ninguém
+        # medir.
+        canonico = raiz / "canonico"
+        (canonico / "docs" / "app-foundation").mkdir(parents=True)
+        (canonico / "docs" / "app-foundation" / "CONTRACT.md").write_text(
+            "# contrato\nlinha 2\n", encoding="utf-8"
+        )
+        (canonico / "product.md").write_text("# producto\n", encoding="utf-8")
+        (canonico / "ws-protocol.schema.json").write_text(
+            '{"$schema":"x"}\n', encoding="utf-8"
+        )
+        (canonico / "bridge" / "scripts").mkdir(parents=True)
+        (canonico / "bridge" / "scripts" / "contract-drift-check.py").write_text(
+            "PORTÃO ORIGINAL\n", encoding="utf-8"
+        )
+        (canonico / "athena" / "docs" / "specs").mkdir(parents=True)
+        (canonico / "athena" / "docs" / "specs" / "TEMPLATE.md").write_text(
+            "TEMPLATE ORIGINAL\n", encoding="utf-8"
+        )
+
+        produto = raiz / "produto"
+        rc_v = vendor(canonico, produto, "ref123", "org/canonico", product="athena")
+        if rc_v != 0:
+            failures.append("o --vendor falhou com o canónico completo")
+        else:
+            manifesto = produto / MANIFEST_RELPATH
+            dados = json.loads(manifesto.read_text(encoding="utf-8"))
+            if not dados.get("code"):
+                failures.append("o manifesto não declara o MÉTODO herdado")
+            if not (produto / "tools" / "contract-drift-check.py").exists():
+                failures.append("o --vendor não copiou o portão para o produto")
+            if not (produto / "docs" / "specs" / "TEMPLATE.md").exists():
+                failures.append("o --vendor não copiou o template de SPEC para o produto")
+
+            #: o portão tem de **medir o método**: alterar a cópia ⇒ C1
+            (produto / "docs" / "specs" / "TEMPLATE.md").write_text(
+                "TEMPLATE EDITADO\n", encoding="utf-8"
+            )
+            rc_c, achados_c = check(
+                manifesto, produto, canonico, offline=False, check_latest=False
+            )
+            codigos_c = {f["code"] for f in achados_c}
+            if "C1-EDITED" not in codigos_c:
+                failures.append(
+                    "o portão NÃO apanhou o template alterado — a cópia do método "
+                    "não é vigiada (o caso que o D-5 promete vigiar)"
+                )
+            if not [f for f in achados_c if "TEMPLATE.md" in f["file"]]:
+                failures.append("o portão acusou o template no ficheiro errado")
+
+            #: a baseline **absorve** o estado declarado — e o que muda depois
+            #: **reprova** (é a regra do repo: «nenhum erro novo», não «zero»)
+            base_c = raiz / "baseline-copias.json"
+            _emit_baseline(base_c, achados_c, None)
+            rc_b, novos_b, conhecidos_b = _check_com_baseline(
+                manifesto, produto, canonico, False, False, base_c
+            )
+            if rc_b != 0 or novos_b:
+                failures.append("a baseline não absorveu o drift declarado das cópias")
+            if not conhecidos_b:
+                failures.append(
+                    "a baseline das cópias não reportou os conhecidos (escondê-los "
+                    "é o defeito)"
+                )
+            (produto / "docs" / "specs" / "TEMPLATE.md").write_text(
+                "TEMPLATE EDITADO OUTRA VEZ\n", encoding="utf-8"
+            )
+            rc_d, novos_d, _ = _check_com_baseline(
+                manifesto, produto, canonico, False, False, base_c
+            )
+            if rc_d != 1 or not novos_d:
+                failures.append(
+                    "depois de a cópia mudar, o portão NÃO reprovou — a baseline "
+                    "virou um esconderijo em vez de uma declaração"
+                )
+
     return failures
+
+
+def _resolve_under(root: Path, value: str | Path) -> Path:
+    """Resolve um caminho **relativo ao `--repo-root`**, nunca ao CWD.
+
+    ⚠️ **Medido a 2026-11-09:** o `--source` era resolvido com
+    `Path(args.source).resolve()` ⇒ contra o **directório de trabalho**, e não
+    contra o `--repo-root`. Na CI funciona (o CWD *é* a raiz do repo), mas
+    called from elsewhere the gate looked at the wrong tree and reported
+    **five routes missing** that the product serves — a false red produced by
+    the place the command was typed from, not by the code.
+
+    ⇒ a rule of this repo: *"a gate that changes its verdict between a Windows
+    contentor and a Linux one is not a gate — it's an alarm sensitive to the
+    clock"*. The same applies to the directory the command was typed in: a
+    portao que muda de veredicto conforme o sítio de onde se chama não é um
+    portão.
+    """
+    path = Path(value)
+    if not path.is_absolute():
+        path = root / path
+    return path.resolve()
 
 
 def _run_code(args: argparse.Namespace) -> int:
@@ -1022,11 +1440,11 @@ def _run_code(args: argparse.Namespace) -> int:
         except (OSError, json.JSONDecodeError):
             pass
 
-    source_root = (
-        Path(args.source).resolve() if args.source else repo_root / "src" / args.product
+    source_root = _resolve_under(repo_root, args.source) if args.source else (
+        repo_root / "src" / args.product
     )
     if args.docs:
-        pedidos = [Path(d) if Path(d).is_absolute() else repo_root / d for d in args.docs]
+        pedidos = [_resolve_under(repo_root, d) for d in args.docs]
     else:
         pedidos = [repo_root / "docs"] if (repo_root / "docs").is_dir() else [repo_root]
     #: ⚠️ **Um directório expande-se em `.md`.** A primeira versão passava o
@@ -1055,27 +1473,8 @@ def _run_code(args: argparse.Namespace) -> int:
         destino = Path(args.emit_baseline)
         if not destino.is_absolute():
             destino = repo_root / destino
-        destino.parent.mkdir(parents=True, exist_ok=True)
-        chaves = sorted({_finding_key(f) for f in todos})
-        destino.write_text(
-            json.dumps(
-                {
-                    "schema": 1,
-                    "gate": f"{GATE_NAME} {GATE_VERSION}",
-                    "product": args.product,
-                    "note": (
-                        "os findings de drift de CÓDIGO aceites na data em que este "
-                        "ficheiro foi gerado; o portão reprova só os NOVOS"
-                    ),
-                    "accepted": chaves,
-                },
-                ensure_ascii=False,
-                indent=2,
-            )
-            + "\n",
-            encoding="utf-8",
-        )
-        print(f"[code] 📝 baseline escrita: {destino} · {len(chaves)} finding(s) aceite(s)")
+        _emit_baseline(destino, todos, args.product)
+        print(f"[code] 📝 baseline escrita: {destino} · {len(todos)} finding(s) aceite(s)")
         return 0
 
     try:
@@ -1224,14 +1623,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--baseline",
         default=None,
-        help="JSON com os findings aceites — só os NOVOS reprovam (com --code)",
+        help=(
+            "JSON com os findings aceites — só os NOVOS reprovam. Vale para o "
+            "caminho das cópias (documentos **e** código) e para o `--code`"
+        ),
     )
     parser.add_argument(
         "--emit-baseline",
         default=None,
         help=(
             "escreve o JSON da baseline com TUDO o que este portão encontra hoje "
-            "(com --code) — é o acto de declarar a dívida, não o de a esconder"
+            "— é o acto de declarar a dívida, não o de a esconder. Funde com o "
+            "que já lá está: uma declaração nunca apaga outra"
         ),
     )
     parser.add_argument(
@@ -1249,7 +1652,13 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.vendor:
         canonical_root = Path(args.canonical_root) if args.canonical_root else Path.cwd()
-        return vendor(Path(canonical_root), Path(args.target), args.source_ref, args.source_repo)
+        return vendor(
+            Path(canonical_root),
+            Path(args.target),
+            args.source_ref,
+            args.source_repo,
+            args.product,
+        )
 
     repo_root = Path(args.repo_root).resolve()
     manifest_path = Path(args.manifest)
@@ -1257,6 +1666,29 @@ def main(argv: list[str] | None = None) -> int:
         manifest_path = repo_root / manifest_path
 
     canonical_root = Path(args.canonical_root).resolve() if args.canonical_root else None
+    if args.emit_baseline:
+        #: A **declaração** das cópias: o que este portão encontra hoje nas
+        #: entradas (documentos **e** código) fica aceite, e o que mudar depois
+        #: reprova. Sem isto, o portão das cópias seria o único do repo que
+        #: exige zero — e um portão que exige zero no dia em que nasce
+        #: obriga a desligá-lo no dia seguinte.
+        try:
+            _rc, achados = check(
+                manifest_path,
+                repo_root,
+                canonical_root,
+                offline=args.offline,
+                check_latest=args.check_latest,
+            )
+        except (FileNotFoundError, ValueError, json.JSONDecodeError) as exc:
+            print(f"[drift] ⛔ {exc}", file=sys.stderr)
+            return 2
+        destino = Path(args.emit_baseline)
+        if not destino.is_absolute():
+            destino = repo_root / destino
+        _emit_baseline(destino, achados, None)
+        print(f"[drift] 📝 baseline escrita: {destino} · {len(achados)} finding(s) aceite(s)")
+        return 0
     try:
         rc, findings = check(
             manifest_path,
@@ -1272,6 +1704,24 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[drift] ⛔ {exc}", file=sys.stderr)
         return 2
 
+    #: ⚠️ **A baseline também vale para o caminho principal.** Sem ela, o portão
+    #: que guarda as **cópias** seria o único do repo que exige **zero** — e um
+    #: portão que exige zero no dia em que nasce obriga a desligá-lo no dia
+    #: seguinte (a regra do repo: *"o baseline honesto é «nenhum erro novo», não
+    #: «zero»"*).
+    #:
+    #: ⚠️ **E o que a baseline absorve aqui tem de ser o ESTADO, não o
+    #: ficheiro.** A chave de um finding de ficheiro é `código|esperado|actual`
+    #: ⇒ os dois hashes entram ⇒ quando o motor é re-vendored (ou o canónico
+    #: mexe), a chave **muda** ⇒ o finding sai da baseline ⇒ **reprova**. ⇒
+    #: a baseline não esconde a dívida: só a declara **enquanto ela não muda**.
+    baseline_path = Path(args.baseline) if args.baseline else None
+    if baseline_path is not None and not baseline_path.is_absolute():
+        baseline_path = repo_root / baseline_path
+    rc, novos, conhecidos = _check_com_baseline(
+        manifest_path, repo_root, canonical_root, args.offline, args.check_latest, baseline_path
+    )
+
     if args.json:
         print(
             json.dumps(
@@ -1279,7 +1729,8 @@ def main(argv: list[str] | None = None) -> int:
                     "ok": rc == 0,
                     "rc": rc,
                     "manifest": str(manifest_path),
-                    "findings": findings,
+                    "findings": novos,
+                    "known": conhecidos,
                 },
                 ensure_ascii=False,
                 indent=2,
@@ -1290,13 +1741,18 @@ def main(argv: list[str] | None = None) -> int:
     if rc == 0:
         scope = "offline" if args.offline else ("local" if canonical_root else "remoto")
         print(f"[drift] ✅ sem drift ({scope}) · {manifest_path}")
+        for finding in conhecidos:
+            print(f"  · [aceito] [{finding['code']}] {finding['message']}")
         return 0
 
-    print(f"[drift] ❌ DRIFT — {len(findings)} problema(s):")
-    for finding in findings:
+    print(f"[drift] ❌ DRIFT — {len(novos)} problema(s) novo(s):")
+    for finding in novos:
         print(f"  · [{finding['code']}] {finding['message']}")
+    if conhecidos:
+        print(f"  ({len(conhecidos)} conhecido(s) e aceite(s) — declarados na baseline)")
+        for finding in conhecidos:
+            print(f"  · [aceito] [{finding['code']}] {finding['message']}")
     return 1
-
 
 if __name__ == "__main__":
     raise SystemExit(main())

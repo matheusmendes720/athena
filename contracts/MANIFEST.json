@@ -2,21 +2,21 @@
   "schema": 1,
   "gate": {
     "name": "contract-drift-check",
-    "version": "1.0.0",
-    "sha256": "ed90d41ffba59ec91af20828b04504d6c3c3101795907462f05f045ced867af3"
+    "version": "1.1.1",
+    "sha256": "e43ca072e21ff740a0363b2716d8c2dfc41b66383b782ad22f3dbeeb13b924b3"
   },
   "source": {
     "repo": "matheusmendes720/mobile-harness",
-    "ref": "c5699ab9bcddccc50d2681d5649b1bb1d1058914",
+    "ref": "2cf057335268506250739ccb661461bb967347ca",
     "branch": "main"
   },
   "files": [
     {
       "local": "contracts/vendor/CONTRACT.md",
       "source_path": "docs/app-foundation/CONTRACT.md",
-      "sha256": "985ddae3e2e147b37f0eaf80dc46cd49f58caecb502429dcd8d6a0db84e54009",
-      "bytes": 18528,
-      "lines": 203
+      "sha256": "8e311839e362850515a7b3b9f8cfc01a63404712d5956384d3d822c4e755d71f",
+      "bytes": 19394,
+      "lines": 211
     },
     {
       "local": "contracts/vendor/product.md",
@@ -24,6 +24,29 @@
       "sha256": "4964da6d36a1dcb0ba325ddf6a62a5335dadd8fb6ee3feea4acdc348620e7d74",
       "bytes": 27865,
       "lines": 438
+    },
+    {
+      "local": "contracts/vendor/ws-protocol.schema.json",
+      "source_path": "ws-protocol.schema.json",
+      "sha256": "250df9d80e88540ca34b22bda6908390d1a61cc00a59844a7fb585d381739ec5",
+      "bytes": 5425,
+      "lines": 99
+    }
+  ],
+  "code": [
+    {
+      "local": "tools/contract-drift-check.py",
+      "source_path": "bridge/scripts/contract-drift-check.py",
+      "sha256": "e43ca072e21ff740a0363b2716d8c2dfc41b66383b782ad22f3dbeeb13b924b3",
+      "bytes": 76373,
+      "lines": 1758
+    },
+    {
+      "local": "docs/specs/TEMPLATE.md",
+      "source_path": "athena/docs/specs/TEMPLATE.md",
+      "sha256": "1aa2dba231a0c0b77c4b4a92c4021b7312a8c8b2c729ed4e486209a7321ca90f",
+      "bytes": 762,
+      "lines": 43
     }
   ]
 }

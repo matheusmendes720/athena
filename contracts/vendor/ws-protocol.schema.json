@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/matheusmendes720/mobile-harness/ws-protocol.schema.json",
+  "title": "Protocolo WS - ws.v1 (o frame, o envelope e o vocabulario)",
+  "description": "O protocolo de WebSocket que Athena e Hefesto implementam em /v1/ws. Este ficheiro e o CANONICO: vive na raiz deste repo, ao lado do product.md (o guarda-chuva cross-app), e e copiado para athena/contracts/vendor/ e hefesto/contracts/vendor/ pelo gate de drift (bridge/scripts/contract-drift-check.py --vendor), que grava o sha256 de cada copia em contracts/MANIFEST.json. Medido 2026-11-09: o `protocol` que os dois produtos anunciam no handshake e a MESMA string (`ws.v1`) - o que difere entre eles e o `service` -, mas uma string nao amarra nada: um produto pode mudar a forma do frame e manter `ws.v1` escrito. Este schema e o que amarra. RAIZ = o que um PRODUTO pode EMITIR; #/$defs/frame = o que um CLIENTE tem de ACEITAR. Regra de governanca: um tipo de frame novo e uma alteracao deste schema => o gate de drift reprova => obriga a re-vender => as duas copias nunca divergem em silencio. Regra do cliente: um `type` desconhecido e IGNORADO (nunca derruba a sessao) - o envelope degrada, o cliente mostra.",
+  "$ref": "#/$defs/emitted_frame",
+  "$defs": {
+    "envelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "data", "error", "ms", "degraded"],
+      "description": "O envelope canonico (docs/app-foundation/CONTRACT.md §3). O WS NAO o redefine: transporta-o. Medido 2026-11-09: `hefesto/src/hefesto/service.py:70` e `athena/src/athena/service.py:78` produzem exactamente estas cinco chaves, nesta ordem.",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "description": "O veredicto. Erro de backend NAO e 500 cru: o servico responde 200 com ok:false e o cliente decide."
+        },
+        "data": {
+          "type": ["object", "null"],
+          "description": "O payload do sucesso: object quando ha dados, null quando nao ha."
+        },
+        "error": {
+          "type": ["string", "null"],
+          "description": "A razao da falha, ou null."
+        },
+        "ms": {
+          "type": ["number", "null"],
+          "description": "Milissegundos. null quando o prazo nao foi medido (o envelope sem `started`)."
+        },
+        "degraded": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Lista LIVRE de degradacoes. Aqui (e so aqui) vive a degradacao de TRANSPORTE (backpressure, resume, auth). A degradacao de COMPONENTE vive no enum fechado do Turn (motor, indice, bm25, dense, graph, llm, grounding) - e por isso que nenhum estado novo do WS quebra o Turn."
+        }
+      }
+    },
+    "frame": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "payload"],
+      "description": "O CONTENTOR de um frame (a costura C2 do desenho). E o que o CLIENTE tem de aceitar: o `type` e um texto aberto (um tipo desconhecido e ignorado, nunca derruba a sessao) e o `payload` e sempre o envelope.",
+      "properties": {
+        "type": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "description": "O nome do frame: minusculas e underscore. O vocabulario emitido esta fechado em #/$defs/emitted_frame."
+        },
+        "payload": { "$ref": "#/$defs/envelope" }
+      }
+    },
+    "hello_frame": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "payload"],
+      "description": "O frame do handshake - o UNICO que os dois produtos emitem hoje (medido 2026-11-09: 1 frame, depois fecho limpo com codigo 1000).",
+      "properties": {
+        "type": { "const": "hello" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["ok", "data", "error", "ms", "degraded"],
+          "properties": {
+            "ok": { "const": true },
+            "data": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["service", "protocol", "uptime_s"],
+              "description": "A identidade do produto que falou.",
+              "properties": {
+                "service": {
+                  "enum": ["athena", "hefesto"],
+                  "description": "O PRODUTO. E o que difere entre os dois."
+                },
+                "protocol": {
+                  "const": "ws.v1",
+                  "description": "O PROTOCOLO. O mesmo nos dois produtos - e o `service` que difere."
+                },
+                "uptime_s": {
+                  "type": "number",
+                  "minimum": 0,
+                  "description": "Segundos desde o arranque do processo."
+                }
+              }
+            },
+            "error": { "type": "null" },
+            "ms": { "type": ["number", "null"] },
+            "degraded": { "type": "array", "items": { "type": "string" } }
+          }
+        }
+      }
+    },
+    "emitted_frame": {
+      "description": "O que um PRODUTO pode emitir em ws.v1. Hoje: so o `hello` (o dia zero, medido 2026-11-09). Um tipo novo entra aqui => o schema muda => o gate de drift reprova => obriga a re-vender nos dois produtos (e a re-vender obriga a decidir se o `protocol` sobe para ws.v2).",
+      "oneOf": [
+        { "$ref": "#/$defs/hello_frame" }
+      ]
+    }
+  }
+}
