@@ -45,11 +45,21 @@ echo "→ tag actual: ${PREV:-<nenhuma>} · nova: ${TAG}"
 # **antes** de qualquer deploy. Para a Athena, o runtime é o vault clonado
 # (o V1) e a credencial de leitura — não um binário.
 # ⇒ o portão aqui é: o V1 existe e o token de leitura está montado.
-if [ ! -d /srv/athena/vault/.git ] && [ "${SKIP_VAULT_GATE:-0}" != "1" ]; then
-  echo "⛔ o V1 (o clone do vault) não existe — o job de sync ainda não correu"
-  echo "   (ou corre com SKIP_VAULT_GATE=1, se o serviço só vai ler)"
-  exit 1
-fi
+#
+# ⚠️ **Havia aqui um segundo portão, e estava morto.** Até 2026-11-09 este
+# ficheiro começava por
+#
+#     if [ ! -d /srv/athena/vault/.git ] && [ "${SKIP_VAULT_GATE:-0}" != "1" ]
+#
+# — e `/srv/athena/vault` não existe em lado nenhum: o compose monta o
+# **volume nomeado** `athena-vault`, não uma pasta do host. Medido 2026-11-09
+# na caixa: o clone foi feito, o volume ficou com o `.git`, e este `-d`
+# continuava a reprovar ⇒ o deploy nunca passaria, por um caminho que o
+# contentor **não vê**. As duas verificações discordavam do mesmo objecto, e
+# a errada corria primeiro.
+#
+# ⇒ removido. O portão que fica é o de baixo, que lê o `Mountpoint` **real**
+# do volume — o mesmo sítio que o contentor vê.
 
 # ⚠️ **O portão mede o volume, não um caminho adivinhado.** O `/srv/athena/vault`
 # que se verifies é uma pasta do host que o compose **não** monta: o
