@@ -68,17 +68,32 @@ echo "→ tag actual: ${PREV:-<nenhuma>} · nova: ${TAG}"
 # com um clone à mão. O `docker volume inspect` devolve o caminho **real**
 # do volume no host, que é o mesmo que o contentor vê.
 if [ "${SKIP_VAULT_GATE:-0}" != "1" ]; then
-  MOUNTPOINT="$(docker volume inspect -f '{{.Mountpoint}}' "${VAULT_VOLUME}" 2>/dev/null || true)"
-  if [ -z "${MOUNTPOINT}" ]; then
+  if ! docker volume inspect -f '{{.Name}}' "${VAULT_VOLUME}" >/dev/null 2>&1; then
     echo "⛔ o volume '${VAULT_VOLUME}' não existe — o job de sync ainda não o criou"
     exit 1
   fi
-  if [ ! -d "${MOUNTPOINT}/.git" ]; then
-    echo "⛔ o volume '${VAULT_VOLUME}' não tem um clone do vault (.git em falta em ${MOUNTPOINT})"
+  # ⚠️ **O teste é feito por dentro de um contentor, não pelo caminho do host.**
+  #
+  # Medido 2026-11-09, na caixa: o `.git` **estava** no volume (o clone correu,
+  # 1355 notas) e este portão reprovava na mesma —
+  # `ls -d /var/lib/docker/volumes/athena-vault/_data/.git` ⇒ **Permission
+  # denied** para o `mathe`. A causa não é o clone: é o **pai**,
+  # `/var/lib/docker/volumes/` (`drwx-----x root root`) — o utilizador do
+  # deploy está no grupo `docker`, não no `root`, e o `docker volume inspect`
+  # devolve um caminho que ele **não consegue abrir**.
+  #
+  # ⇒ um portão que mede um caminho que o seu utilizador não pode ler não
+  # mede o vault: mede as permissões do Docker. Medir dentro de um contentor
+  # com o volume montado é medir o **mesmo sítio que o serviço vê**, com o
+  # mesmo utilizador (root) — e funciona para qualquer utilizador no grupo
+  # `docker`, sem `sudo`.
+  if ! docker run --rm -v "${VAULT_VOLUME}:/vault:ro" alpine:latest \
+      test -d /vault/.git 2>/dev/null; then
+    echo "⛔ o volume '${VAULT_VOLUME}' não tem um clone do vault (.git ausente em /vault)"
     echo "   (o job de sync tem de correr ANTES do deploy)"
     exit 1
   fi
-  echo "→ V1 presente no volume ${VAULT_VOLUME} (${MOUNTPOINT})"
+  echo "→ V1 presente no volume ${VAULT_VOLUME} (medido dentro do contentor)"
 fi
 
 # ⚠️ **O token também é runtime.** Se o token faltar, o contentor arranca,
