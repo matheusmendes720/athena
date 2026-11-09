@@ -9,8 +9,14 @@ name: CD
 # ⚠️ **O host vem de secrets.** O IP e o utilizador **não** vivem no repo
 # (o repo é público para quem o lê; o `mobile-harness` é privado, mas a
 # lição generaliza). O valor por omissão documentado é o do ADR-0043
-# (`167.233.192.242`), que a medição de 2026-11-08 dá como **inalcançável**
-# ⇒ o deploy falha no SSH, com a mensagem certa, e **não** é um falso verde.
+# (`167.233.192.242`).
+#
+# ⚠️ **Actualizado em 2026-11-08 23:5x.** A frase anterior dizia que a medição
+# dava o host como *inalcançável* — e era verdade às 14:39 (TCP `False`).
+# Re-medido às 23:3x: `TcpTestSucceeded = True`, o SSH autentica e o host
+# responde (`ubuntu-4gb-fsn1-1`, Docker 29.9.3) ⇒ o deploy deixa de estar
+# bloqueado pela caixa e passa a estar bloqueado só pelo que o portão medir.
+# ⇒ o que continua a **não** ser um falso verde: o portão falha fechado.
 on:
   workflow_run:
     workflows: ["CI"]
@@ -104,6 +110,11 @@ jobs:
           DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
           TAG: ${{ needs.build.outputs.tag }}
+          #: ⚠️ A credencial do GHCR tem de viajar para o **host**: o `pull`
+          #: corre lá (`deploy.sh`), não no runner. O `docker login` do job
+          #: `build` autentica o **runner**, não o host.
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
         run: |
           set -euo pipefail
           HOST="${DEPLOY_HOST:-167.233.192.242}"
@@ -119,6 +130,17 @@ jobs:
               "${USER_NAME}@${HOST}" "mkdir -p /srv/athena"
           scp -i ~/.ssh/deploy_key -P "${PORT}" -r deploy \
               "${USER_NAME}@${HOST}:/srv/athena/"
+          # ⚠️ **A credencial do GHCR tem de ir para o HOST.** Medido em
+          # 2026-11-08, no host: `docker run ghcr.io/<owner>/athena:latest`
+          # ⇒ `unauthorized` — o pacote é privado e o host não tem login. Sem
+          # este passo o deploy falha no `docker compose pull`, **depois** de
+          # já ter gastado a chave e o tempo.
+          printf '%s' "${GHCR_TOKEN}" | ssh -i ~/.ssh/deploy_key -p "${PORT}" \
+              -o StrictHostKeyChecking=accept-new \
+              "${USER_NAME}@${HOST}" \
+              "docker login ghcr.io -u '${GHCR_USER}' --password-stdin >/dev/null"
+          echo "→ credencial do GHCR instalada no host"
+
           ssh -i ~/.ssh/deploy_key -p "${PORT}" \
               -o StrictHostKeyChecking=accept-new \
               "${USER_NAME}@${HOST}" \
