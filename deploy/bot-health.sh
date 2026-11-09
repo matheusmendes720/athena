@@ -105,6 +105,13 @@ INTERVALO="${INTERVALO:-3}"
 UNHEALTHY_SEGUIDOS_MAX="${UNHEALTHY_SEGUIDOS_MAX:-3}"
 #: O prazo total da espera pela saúde.
 WAIT="${WAIT:-90}"
+#: O prazo da espera pelo **polling arrancado**. ⚠️ **O `healthy` NÃO prova o
+#: polling** (medido 2026-11-09 na VPS, CD 42694594629): o contentor ficou
+#: `healthy` ~2 s **antes** de o `Run polling for bot` aparecer no log ⇒ ⇒ o
+#: log tem de ser lido **em espera**, não uma vez.
+#: ⚠️ **45 s, e não 60**: a CI dá 150 s ao passo inteiro, e a espera pela saúde
+#: (`WAIT`, 90 s) vem antes ⇒ ⇒ 90 + 60 seria já 150 s, sem margem.
+POLLING_WAIT="${POLLING_WAIT:-45}"
 
 #: O caminho **absoluto** do compose — é o valor do label
 #: `com.docker.compose.project.config_files` ⇒ ⇒ a chave que permite achar um
@@ -263,7 +270,6 @@ echo "→ contentor saudável (${STATUS})"
 # O log **desde o arranque** do contentor: um conflito antigo (já resolvido)
 # não pode reprovar um deploy novo, e um de agora tem de reprovar.
 STARTED="$("${DOCKER}" inspect -f '{{.State.StartedAt}}' "${CID}" 2>/dev/null || echo "")"
-LOGS="$("${DOCKER}" logs --since "${STARTED}" "${CID}" 2>&1 || true)"
 
 # ⚠️ **O marcador é o NOME DA CLASSE, e não o "409".** Medido 2026-11-09 no
 # `aiogram` 3.31 (na VPS): o polling apanha o `TelegramConflictError` e
@@ -275,17 +281,50 @@ LOGS="$("${DOCKER}" logs --since "${STARTED}" "${CID}" 2>&1 || true)"
 # ⇒ ⇒ o repo (o `supervisao.py`) descreve o sintoma como "409 Conflict: …" — e
 # essa descrição é da **API**, não do **log**. É a diferença entre o que o
 # Telegram diz e o que fica escrito.
-CONFLITOS="$(printf '%s' "${LOGS}" | grep -c 'TelegramConflictError' || true)"
-if [ "${CONFLITOS}" -ne 0 ]; then
-  echo "⛔ o canal está a brigar: ${CONFLITOS} conflito(s) de polling no log desde o arranque"
-  echo "   ⇒ dois pollers no mesmo token: o canal fica mudo sem diagnóstico."
-  printf '%s' "${LOGS}" | grep 'TelegramConflictError' | tail -3 || true
-  exit 1
-fi
+#
+# ⚠️ **O `healthy` NÃO prova o polling — e o log tem de ser lido EM ESPERA.**
+# Medido 2026-11-09 (CD 42694594629, a Athena): o contentor ficou `healthy` às
+# 20:38:34,5 e o `Run polling for bot` só apareceu no log às 20:38:36,87 — **2,2 s
+# depois** ⇒ ⇒ ⇒ um portão que lê o log **uma vez**, assim que o contentor fica
+# healthy, reprova um deploy **saudável** ⇒ ⇒ e a mensagem que a CI imprimiu foi
+# a do **sintoma** ("o canal não chegou a arrancar o polling"), não a da
+# **causa** (a corrida) ⇒ ⇒ a leitura passa a ser em espera, com prazo.
+#
+# ⚠️ **E o conflito é re-verificado a cada leitura**: um `TelegramConflictError`
+# que chegue *depois* do polling também reprova (é o modo de falha que deixa o
+# canal mudo sem diagnóstico).
+LIMITE_POLLING=$(( $(date +%s) + POLLING_WAIT ))
+#: O intervalo mínimo entre leituras — o auto-teste encolhe o `INTERVALO` para
+#: 0, e um `sleep 0` seria uma roda-spin sem paragem.
+DORMIR="${INTERVALO}"
+if [ "${DORMIR}" -lt 1 ] 2>/dev/null; then DORMIR=1; fi
+CONFLITOS=0
+POLLING=0
 
-if ! printf '%s' "${LOGS}" | grep -q 'Run polling for bot'; then
+while :; do
+  LOGS="$("${DOCKER}" logs --since "${STARTED}" "${CID}" 2>&1 || true)"
+  CONFLITOS="$(printf '%s' "${LOGS}" | grep -c 'TelegramConflictError' || true)"
+  if [ "${CONFLITOS}" -ne 0 ]; then
+    echo "⛔ o canal está a brigar: ${CONFLITOS} conflito(s) de polling no log desde o arranque"
+    echo "   ⇒ dois pollers no mesmo token: o canal fica mudo sem diagnóstico."
+    printf '%s' "${LOGS}" | grep 'TelegramConflictError' | tail -3 || true
+    exit 1
+  fi
+  if printf '%s' "${LOGS}" | grep -q 'Run polling for bot'; then
+    POLLING=1
+    break
+  fi
+  if [ "$(date +%s)" -ge "${LIMITE_POLLING}" ]; then
+    break
+  fi
+  echo "  · à espera do polling arrancar (prazo ${POLLING_WAIT}s)" >&2
+  sleep "${DORMIR}"
+done
+
+if [ "${POLLING}" -ne 1 ]; then
   echo "⛔ o canal não chegou a arrancar o polling (sem 'Run polling for bot' no log)"
   echo "   ⇒ o contentor está de pé mas não está a ouvir o Telegram."
+  echo "   ⇒ (esperou ${POLLING_WAIT}s pelo marcador: o 'healthy' não prova o polling)"
   printf '%s' "${LOGS}" | tail -5 || true
   exit 1
 fi

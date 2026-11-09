@@ -124,7 +124,21 @@ _STUB = (
     "  exit 0\n"
     "fi\n"
     # `logs --since <ts> <id>` ⇒ o log escrito à mão
-    'if [ "$1" = "logs" ]; then cat "$ARQ/log"; exit 0; fi\n'
+    # ⚠️ **`log_tardio`**: o ficheiro `N|linha` faz o log só aparecer na Nª
+    # leitura ⇒ ⇒ reproduz a **corrida** que o CD mediu (o contentor fica
+    # `healthy` e o `Run polling for bot` só aparece segundos depois).
+    'if [ "$1" = "logs" ]; then\n'
+    '  if [ -f "$ARQ/log_tardio" ]; then\n'
+    '    N=$(cat "$ARQ/log_contador" 2>/dev/null || echo 0)\n'
+    '    N=$((N+1))\n'
+    '    printf \'%s\' "$N" > "$ARQ/log_contador"\n'
+    '    ALVO=$(cut -d\'|\' -f1 "$ARQ/log_tardio")\n'
+    '    if [ "$N" -ge "$ALVO" ]; then\n'
+    '      cut -d\'|\' -f2- "$ARQ/log_tardio" >> "$ARQ/log"\n'
+    '      rm -f "$ARQ/log_tardio"\n'
+    '    fi\n'
+    '  fi\n'
+    '  cat "$ARQ/log"; exit 0; fi\n'
     "exit 0\n"
 )
 
@@ -138,6 +152,7 @@ def _fake_docker(
     servicos: str = "api\n",
     orfaos: str = "",
     ilegivel: bool = False,
+    log_tardio: str = "",
 ) -> pathlib.Path:
     """Um `docker` falso: a sequência de saúde, o log e o contentor.
 
@@ -158,6 +173,9 @@ def _fake_docker(
     (tmp / "project").write_text("COMPOSE_PROJECT_NAME=produto-de-teste\n", encoding="utf-8")
     if ilegivel:
         (tmp / "ilegivel").write_text("sim\n", encoding="utf-8")
+    if log_tardio:
+        #: `N|linha` ⇒ o log só ganha a linha na Nª leitura (a corrida)
+        (tmp / "log_tardio").write_text(log_tardio, encoding="utf-8")
     stub = tmp / "docker"
     stub.write_text(_STUB, encoding="utf-8")
     stub.chmod(stub.stat().st_mode | stat.S_IEXEC)
@@ -178,6 +196,9 @@ def _run(bash: str, stub: pathlib.Path, prazo: int, exigido: str = "1") -> tuple
             "INTERVALO": "0",  # sem espera: mede-se o veredicto
             "UNHEALTHY_SEGUIDOS_MAX": "3",
             "WAIT": str(prazo),
+            #: O prazo da espera pelo polling — curto, para o teste medir o
+            #: veredicto e não a paciência.
+            "POLLING_WAIT": "5",
         }
     )
     inicio = time.time()
@@ -226,6 +247,12 @@ LOG_COM_REDE = (
 LOG_SEM_POLLING = (
     "2026-11-09 08:46:28,171 INFO telegram_channel: canal no ar: api=https://api.telegram.org owner(s)=1\n"
     "2026-11-09 08:46:29,010 ERROR aiogram.dispatcher: Failed to fetch updates - ClientConnectorError: Cannot connect to host api.telegram.org:443\n"
+)
+#: ⚠️ **A linha do polling, medida na VPS** (2026-11-09 20:38:36,873) — o
+#: contentor ficou `healthy` às 20:38:34,5 ⇒ ⇒ **2,2 s antes** ⇒ ⇒ a corrida
+#: que reprovou o CD (run 42694594629).
+LOG_POLLING = (
+    "2026-11-09 20:38:36,873 INFO aiogram.dispatcher: Run polling for bot @athenas8bot id=8843973520 - 'Athenas'\n"
 )
 
 #: Os contentores do serviço — `nome|estado`, o formato que o portão lê.
@@ -297,6 +324,20 @@ def main() -> int:
             "prazo": 10, "rc": 1, "a_correr": True, "exigido": "1",
             "servicos": "api\nbot\n", "orfaos": "", "ilegivel": False,
             "motivo": "arrancar o polling",
+        },
+        {
+            # ⭐⭐ **A CORRIDA que o CD mediu** (run 42694594629, 2026-11-09):
+            # o contentor fica `healthy` às 20:38:34,5 e o `Run polling for bot`
+            # só aparece no log às 20:38:36,87 ⇒ ⇒ um portão que lê o log
+            # **uma vez** reprova um deploy **saudável** ⇒ ⇒ ⇒ o portão tem de
+            # **esperar** pelo marcador — e o auto-teste tem de reproduzir a
+            # corrida, senão a mutação (tirar a espera) passa sem ninguém ver.
+            "nome": "o polling chega DEPOIS do healthy (a corrida)",
+            "sequencia": ["healthy"], "log": LOG_SEM_POLLING,
+            "log_tardio": "2|" + LOG_POLLING,
+            "cid": "cid-de-teste", "prazo": 10, "rc": 0, "a_correr": True,
+            "exigido": "1", "servicos": "api\nbot\n", "orfaos": "", "ilegivel": False,
+            "motivo": "canal saudável",
         },
         {
             # ⭐ o caso que o `cd.yml` mediu como "verde"
@@ -377,6 +418,7 @@ def main() -> int:
                 caso["servicos"],
                 caso["orfaos"],
                 caso["ilegivel"],
+                cast("str", caso.get("log_tardio", "")),
             )
             rc, stdout, stderr, dt = _run(bash, stub, caso["prazo"], caso["exigido"])
         ok_rc = rc == caso["rc"]
@@ -409,6 +451,10 @@ def main() -> int:
         "[self-test] ✅ e no modo `exigido=0` a ausência é o estado **esperado** (dito), "
         "mas o compose que declara o canal, o órfão a correr, ou um compose ilegível "
         "reprovam — a ausência nunca é um verde mudo"
+    )
+    print(
+        "[self-test] ✅ e o portão ESPERA pelo polling: o `healthy` não o prova "
+        "(medido 2026-11-09 na VPS: 2,2 s entre o `healthy` e o `Run polling for bot`)"
     )
     return 0
 
