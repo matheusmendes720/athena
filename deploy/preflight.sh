@@ -48,6 +48,36 @@ if ! timeout "${TCP_TIMEOUT}" bash -c "cat < /dev/null > /dev/tcp/${HOST}/${PORT
   FALHAS=$((FALHAS+1))
 fi
 
+# ---------------------------------------------------------------- DEFECTO C
+# ⚠️ **Medido em 2026-11-08 23:4x** (run `42552307788`): o secret **existia**, o
+# host **respondia**, e o `ssh` respondeu
+#   `Load key ".../deploy_key": error in libcrypto`
+# ⇒ o valor chegou ao secret com **BOM duplo** (`\xEF\xBB\xBF\xEF\xBB\xBF`),
+# porque o PowerShell 5.1 escreve UTF-8 com BOM no stdin de um processo
+# nativo (medido: `Get-Content -Raw | gh secret set` ⇒ 419 bytes para uma
+# chave de 411, dois BOM; com `-RedirectStandardInput <ficheiro>` ⇒ 411
+# bytes, zero BOM).
+#
+# O portão da altura media *"a variável não está vazia"* ⇒ **passou**, e o
+# defeito apareceu no `ssh`, um passo depois, com a mensagem de outro sítio —
+# a mesma família do DEFEITO A.
+#
+# ⇒ **uma chave que existe não é uma chave que autentica.** O `ssh-keygen -y`
+# lê a chave e imprime a pública: se não a souber ler, o portão falha **aqui**.
+if [ -n "${DEPLOY_SSH_KEY:-}" ]; then
+  install -m 700 -d "${SSH_DIR}"
+  printf '%s\n' "${DEPLOY_SSH_KEY}" > "${KEY_FILE}"
+  chmod 600 "${KEY_FILE}"
+  if ! ssh-keygen -y -f "${KEY_FILE}" >/dev/null 2>&1; then
+    echo "⛔ DEFEITO C — o DEPLOY_SSH_KEY não é uma chave que o ssh saiba ler"
+    echo "   (medido 2026-11-08: chegou com BOM duplo e o ssh disse"
+    echo "    'Load key ...: error in libcrypto')"
+    echo "   → repor o secret SEM BOM. No PowerShell 5.1 o pipe de uma string"
+    echo "     acrescenta um: usa Start-Process -RedirectStandardInput <ficheiro>"
+    FALHAS=$((FALHAS+1))
+  fi
+fi
+
 if [ "${FALHAS}" -ne 0 ]; then
   echo "⛔ ${FALHAS} defeito(s) de preflight — o deploy não chega ao host."
   echo "   Publicar a chave e/ou repor o host são actos externos ao repo;"
@@ -55,8 +85,4 @@ if [ "${FALHAS}" -ne 0 ]; then
   exit 1
 fi
 
-# ------------------------------------------------------------- a chave em si
-install -m 700 -d "${SSH_DIR}"
-printf '%s\n' "${DEPLOY_SSH_KEY}" > "${KEY_FILE}"
-chmod 600 "${KEY_FILE}"
 echo "✓ preflight ok: chave preparada e ${USER_NAME}@${HOST}:${PORT} responde"
