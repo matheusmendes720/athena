@@ -154,6 +154,48 @@ if [ "${HEALTHY}" != "1" ]; then
   exit 1
 fi
 
+# ------------------------------------------- 3b. a saúde do CONTENTOR
+#
+# ⚠️ **O `/health` responde 200 mesmo degradado** — é o desenho. Mas isso fazia
+# o `curl` acima ser um portão **mais fraco** do que o do próprio contentor, e
+# a divergência foi medida a 2026-11-09 no Hefesto: o deploy declarou
+# `✅ publicado` enquanto `docker inspect .State.Health.Status` dizia
+# `unhealthy` com **43** falhas seguidas. **Dois portões, dois veredictos para o
+# mesmo objecto** — e o que ficava registado era o verde.
+#
+# ⇒ aqui exige-se o **mesmo veredicto que o contentor dá**: `starting` não é
+#   saudável, e `unhealthy` também não.
+# ⇒ ⚠️ o `unhealthy` só conta depois de **3 leituras seguidas** — uma oscilação
+#   isolada não deve derrubar um deploy.
+CONTAINER="$(docker compose -f "${COMPOSE}" ps -q api 2>/dev/null | head -1)"
+if [ -z "${CONTAINER}" ]; then
+  echo "⛔ o compose não subiu o serviço 'api' — não há contentor para medir"
+  docker compose -f "${COMPOSE}" ps || true
+  exit 1
+fi
+echo "→ a esperar a saúde do contentor ${CONTAINER:0:12} (até ${WAIT_SECONDS}s)"
+STATUS=""
+if ! STATUS="$(bash deploy/wait-healthy.sh "${CONTAINER}" "${WAIT_SECONDS}")"; then
+  echo "⛔ o contentor diz '${STATUS}' — e o ${HEALTH_URL} tinha respondido 2xx"
+  echo "   ⇒ o /health responde 200 mesmo degradado; quem sabe se serve é o contentor."
+  echo "   o último veredicto do healthcheck do Docker:"
+  docker inspect --format '{{json .State.Health.Log}}' "${CONTAINER}" 2>/dev/null \
+    | tr ',' '\n' | grep -E 'Output|ExitCode' | tail -4 || true
+  # --------------------------------------------------------- 4. o rollback
+  PREV="$(cat .previous-tag 2>/dev/null || true)"
+  if [ -n "${PREV}" ]; then
+    echo "→ a reverter para ${PREV}"
+    export ATHENA_TAG="${PREV}"
+    docker compose -f "${COMPOSE}" up -d --remove-orphans || true
+    echo "→ revertido; o serviço anterior voltou"
+  else
+    echo "→ não há tag anterior para onde reverter (primeiro deploy)"
+  fi
+  docker compose -f "${COMPOSE}" ps || true
+  exit 1
+fi
+echo "→ contentor saudável (${STATUS})"
+
 printf '%s\n' "${TAG}" > .current-tag
 echo "✅ publicado: ${TAG}"
 curl -fsS "${HEALTH_URL}" || true

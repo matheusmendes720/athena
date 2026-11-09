@@ -164,6 +164,20 @@ jobs:
       - name: o auto-teste do preflight
         run: python ci/preflight-selftest.py
 
+      # ⚠️ **O `deploy.sh` exigia `2xx` do `/health` — e o `/health` responde
+      # 200 mesmo degradado.** Medido a 2026-11-09 (run `42553894358`): o
+      # deploy declarou `✅ publicado` enquanto o contentor dizia `unhealthy`
+      # com **43** falhas seguidas (`degraded=['ledger']`). **Dois portões,
+      # dois veredictos para o mesmo objecto** — e o que ficava registado era
+      # o verde.
+      #
+      # O portão passou a ler `.State.Health.Status` via `deploy/wait-healthy.sh`,
+      # e este teste prova-o com um `docker` **falso**: sem daemon, sem
+      # contentor, sem rede. Os casos incluem o que importa — `unhealthy`
+      # **isolado** não pode derrubar um deploy, e `unhealthy` **seguido** tem
+      # de desistir antes do prazo.
+      - name: o auto-teste da saúde do contentor
+        run: python ci/wait-healthy-selftest.py
       # O `deploy.sh` e o `preflight.sh` são **bash que corre no host**: a
       # sintaxe é verificada aqui, e não só quando o contentor já está em
       # produção e o `deploy.sh` já falhou a meio.
