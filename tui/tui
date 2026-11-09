@@ -1,0 +1,300 @@
+#!/usr/bin/env bash
+# tui — o cliente de terminal da Athena, desenhado para a tela do celular.
+#
+#   tui                 abre o painel (perguntar + estado + fontes)
+#   tui ask "pergunta"  faz UMA pergunta e imprime a resposta (sem teclado)
+#   tui --once          imprime o estado e sai (0 = saudavel, 1 = degradado)
+#   tui --json          devolve o envelope cru de /v1/status
+#
+# TECLAS
+#   1 estado   2 perguntar   3 fontes   4 saude   q sair
+#   j/k ou +/-  rolam a lista      r  recarrega
+#
+# POR QUE UM TUI DE TERMINAL, E NAO UM WEB UI.
+#   O aparelho nao precisa de mais uma app: precisa de perguntar ao vault e ler
+#   a resposta com o polegar, por cima de um `ssh`. 40 colunas, teclas
+#   numeradas, sem ncurses e sem runtime.
+#
+# A REGRA QUE GOVERNA O DESENHO: **a degradacao aparece, nao desaparece.**
+#   Sem o braco denso, a Athena responde `degraded: ["dense"]` e devolve os
+#   candidatos. O painel mostra os candidatos E diz que sao candidatos — nunca
+#   os apresenta como se fossem a resposta sintetizada.
+#
+# A SEGUNDA REGRA: **uma resposta nao fundamentada e' dita como tal.**
+#   O envelope traz `grounded`. Se for falso, o cliente diz `! nao
+#   fundamentada` em vez de deixar o texto parecer citado.
+#
+# O BEARER NUNCA VEM DA LINHA DE COMANDO: aparece no `ps` e no historico.
+#
+# A PARTIR DO CELULAR (o aparelho nao alcanca 127.0.0.1 da VPS):
+#   ssh -N -L 27210:127.0.0.1:27210 vps &
+#   ATHENA_TUI_BASE=http://127.0.0.1:27210 tui
+#
+#   env: ATHENA_TUI_BASE        (padrao http://127.0.0.1:27210)
+#        ATHENA_TUI_TOKEN_FILE  (padrao ~/.config/mobile-harness/athena-token)
+#        ATHENA_TUI_TIMEOUT     (padrao 120 s — o ask sintetiza)
+#        ATHENA_TUI_CURL        (padrao curl)  — seam para testes
+set -u
+
+BASE="${ATHENA_TUI_BASE:-http://127.0.0.1:27210}"
+TIMEOUT="${ATHENA_TUI_TIMEOUT:-120}"
+CURL="${ATHENA_TUI_CURL:-curl}"
+
+token_file() {
+  local f
+  for f in "${ATHENA_TUI_TOKEN_FILE:-}" \
+           "$HOME/.config/mobile-harness/athena-token" \
+           "/srv/athena/deploy/secrets/athena_service_token"; do
+    [ -n "$f" ] && [ -r "$f" ] && { printf '%s' "$f"; return 0; }
+  done
+  return 1
+}
+TOKEN=""
+load_token() {
+  local f
+  f="$(token_file)" || return 1
+  TOKEN="$(tr -d '\r\n' < "$f")"
+  [ -n "$TOKEN" ] || return 1
+  return 0
+}
+
+api_get() {
+  local path="$1" auth="${2:-1}"
+  if [ "$auth" = "1" ]; then
+    [ -n "$TOKEN" ] || { printf '{"ok":false,"error":"sem token"}'; return 0; }
+    "$CURL" -sS --max-time 20 -H "Authorization: Bearer $TOKEN" "$BASE$path" 2>/dev/null
+  else
+    "$CURL" -sS --max-time 20 "$BASE$path" 2>/dev/null
+  fi
+}
+api_ask() {
+  local q="$1" body
+  [ -n "$TOKEN" ] || { printf '{"ok":false,"error":"sem token"}'; return 0; }
+  # o corpo vai por --data-binary com -d @- : assim uma pergunta com aspas ou
+  # acentos nao parte o JSON (o `jq` pode nao existir no Termux).
+  body="$(printf '%s' "$q" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+  printf '{"question":"%s"}' "$body" | \
+    "$CURL" -sS --max-time "$TIMEOUT" -X POST "$BASE/v1/ask" \
+      -H "Authorization: Bearer $TOKEN" \
+      -H 'Content-Type: application/json' --data-binary @- 2>/dev/null
+}
+
+# leitura de um campo escalar, sem depender de jq
+jget() {
+  printf '%s' "$1" | tr -d '\n' | sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\"\{0,1\}\([^\",}]*\)\"\{0,1\}[,}].*/\1/p" | head -1
+}
+# `degraded` e' um ARRAY — o `jget` so' le escalares (medido 2026-11-09).
+jarr() {
+  printf '%s' "$1" | tr -d '\n' \
+    | sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\[\([^]]*\)\].*/\1/p" \
+    | sed 's/"//g; s/,/, /g' | head -1
+}
+# o texto de uma string com espacos (answer/snippet): pega tudo ate' a proxima aspa
+jtext() {
+  printf '%s' "$1" | sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" | head -1
+}
+
+COLS=40
+detect_cols() {
+  local c
+  c="${COLUMNS:-}"
+  [ -n "$c" ] || c="$(tput cols 2>/dev/null || echo 40)"
+  case "$c" in ''|*[!0-9]*) c=40 ;; esac
+  [ "$c" -lt 30 ] && c=30
+  [ "$c" -gt 100 ] && c=100
+  COLS="$c"
+}
+clip() {
+  local s="$1" w="${2:-$COLS}"
+  if [ "${#s}" -le "$w" ]; then printf '%s' "$s"; else printf '%s…' "${s:0:$((w-1))}"; fi
+}
+wrap() {  # wrap <texto> -> uma linha por cada COLS chars
+  printf '%s\n' "$1" | fold -s -w "$COLS" 2>/dev/null || printf '%s\n' "$1"
+}
+hr() { printf '%*s\n' "$COLS" '' | tr ' ' '-'; }
+
+SCROLL=0
+TITLE=""
+BODY=""
+
+draw_header() { clear 2>/dev/null || printf '\033[H\033[2J'; printf '%s\n' "$(clip "${1:-athena}")"; hr; }
+draw_footer() { hr; printf '%s\n' "$(clip "1 estado 2 perguntar 3 fontes 4 saude  q sair")"; }
+draw_screen() { draw_header "$TITLE"; printf '%s\n' "$BODY"; draw_footer; }
+
+offline_body() {
+  BODY="
+
+  SEM RESPOSTA
+
+  $BASE nao respondeu.
+
+  A Athena ainda nao esta' num
+  contentor (medido 2026-11-09:
+  /srv/athena existe, o deploy
+  e' por CI no GHCR).
+
+  no aparelho, quando subir:
+  ssh -N -L 27210:127.0.0.1:27210 vps"
+}
+
+render_status() {
+  local j
+  j="$(api_get /v1/status)"
+  TITLE="estado"
+  if [ -z "$j" ]; then offline_body; return; fi
+  BODY="
+  ok        $(jget "$j" ok)
+  degradado $(jarr "$j" degraded)
+  ultima    $(jget "$j" last_question)
+  ms        $(jget "$j" ms)"
+}
+
+render_health() {
+  local j
+  j="$(api_get /health 0)"
+  TITLE="saude"
+  if [ -z "$j" ]; then offline_body; return; fi
+  BODY="
+  ok        $(jget "$j" ok)
+  degradado $(jarr "$j" degraded)
+  servico   $(jget "$j" service)
+  notas     $(jget "$j" notes)"
+}
+
+render_sources() {
+  local j
+  j="$(api_get /v1/sources)"
+  TITLE="fontes"
+  if [ -z "$j" ]; then offline_body; return; fi
+  BODY="$(printf '%s' "$j" | sed 's/","/"\n"/g' | grep -o '"[^"]*\.md"' | sed 's/"//g' | \
+    awk -v s="$SCROLL" 'NR>s && NR<=s+13 { printf "  %s\n", $0 }')"
+  [ -z "$BODY" ] && BODY="
+
+  (nenhuma fonte registada)"
+}
+
+# a resposta: sintese se houver, candidatos se nao — e diz qual dos dois
+render_answer() {
+  local j ans grounded deg
+  TITLE="resposta"
+  if [ -z "$ASK_Q" ]; then BODY="
+
+  (nenhuma pergunta ainda — tecla 2)"; return; fi
+  j="$(api_ask "$ASK_Q")"
+  if [ -z "$j" ]; then offline_body; return; fi
+  ans="$(jtext "$j" answer)"
+  grounded="$(jget "$j" grounded)"
+  deg="$(jget "$j" degraded)"
+  if [ -n "$ans" ]; then
+    BODY="
+  P: $(clip "$ASK_Q" $((COLS-4)))
+$(hr)
+$(wrap "$ans" | sed 's/^/  /')"
+    case "$j" in
+      *'"grounded":false'*) BODY="$BODY
+
+  ! nao fundamentada: cita ids que
+    nao vieram dos trechos" ;;
+    esac
+  else
+    BODY="
+  P: $(clip "$ASK_Q" $((COLS-4)))
+  (sem sintese — so' candidatos)
+$(hr)
+$(printf '%s' "$j" | sed 's/},{/}\n{/g' | grep -o '"snippet":"[^"]*"' | sed 's/^"snippet":"//; s/"$//' | \
+  awk -v s="$SCROLL" 'NR>s && NR<=s+10 { printf "  - %s\n", substr($0,1,80) }')"
+  fi
+  case "$j" in *'"degraded":[]'*) : ;; *)
+    BODY="$BODY
+
+  ! degradado: ${deg:-?}" ;;
+  esac
+}
+
+ask_prompt() {
+  local q
+  TITLE="perguntar"
+  BODY="
+
+  escreve a pergunta e Enter:"
+  draw_screen
+  printf '\n  > '
+  IFS= read -r q || return 0
+  [ -n "$q" ] || return 0
+  ASK_Q="$q"
+  render_answer
+}
+
+# ---- modos sem teclado ---------------------------------------------------
+ASK_Q=""
+case "${1:-}" in
+  --json) load_token; api_get /v1/status; exit 0 ;;
+  --once)
+    load_token
+    j="$(api_get /v1/status)"
+    if [ -z "$j" ]; then echo "athena: SEM RESPOSTA em $BASE" >&2; exit 3; fi
+    _deg="$(jarr "$j" degraded)"
+    echo "ok=$(jget "$j" ok)  degradado=${_deg:-—}"
+    # degradacao nao-vazia e' estado degradado, mesmo com ok=true
+    if [ -n "$_deg" ]; then exit 1; fi
+    case "$j" in *'"ok":true'*) exit 0 ;; *) exit 1 ;; esac ;;
+  ask)
+    shift
+    load_token || { echo "athena: sem token legivel" >&2; exit 4; }
+    q="${1:-}"
+    [ -n "$q" ] || { echo 'uso: tui ask "a pergunta"' >&2; exit 2; }
+    j="$(api_ask "$q")"
+    ans="$(jtext "$j" answer)"
+    if [ -n "$ans" ]; then printf '%s\n' "$ans"
+    else printf '%s' "$j" | sed 's/},{/}\n{/g' | grep -o '"snippet":"[^"]*"' | sed 's/^"snippet":"//; s/"$//'; fi
+    case "$j" in *'"grounded":false'*) echo; echo "! nao fundamentada" >&2 ;; esac
+    exit 0 ;;
+  -h|--help) sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+esac
+
+# ---- o painel ------------------------------------------------------------
+if [ ! -t 0 ]; then
+  echo "tui: sem terminal interativo. Use --once, --json ou 'tui ask ...'." >&2
+  exit 2
+fi
+
+load_token || {
+  echo "tui: sem token legivel." >&2
+  echo "  esperava: \$ATHENA_TUI_TOKEN_FILE, ~/.config/mobile-harness/athena-token," >&2
+  echo "  ou /srv/athena/deploy/secrets/athena_service_token (na VPS)." >&2
+  exit 4
+}
+
+detect_cols
+render_status
+while :; do
+  detect_cols
+  draw_screen
+  IFS= read -rsn1 k || break
+  case "$k" in
+    q|Q) clear 2>/dev/null; exit 0 ;;
+    1) SCROLL=0; render_status ;;
+    2) ask_prompt ;;
+    3) SCROLL=0; render_sources ;;
+    4) render_health ;;
+    r|R)
+      case "$TITLE" in
+        fontes) render_sources ;;
+        saude) render_health ;;
+        resposta) render_answer ;;
+        *) render_status ;;
+      esac ;;
+    j|J|+) SCROLL=$((SCROLL+1))
+      case "$TITLE" in fontes) render_sources ;; resposta) render_answer ;; esac ;;
+    k|K|-)
+      [ "$SCROLL" -gt 0 ] && SCROLL=$((SCROLL-1))
+      case "$TITLE" in fontes) render_sources ;; resposta) render_answer ;; esac ;;
+    $'\033')
+      IFS= read -rsn2 rest
+      case "$rest" in
+        '[B') SCROLL=$((SCROLL+1)) ;;
+        '[A') [ "$SCROLL" -gt 0 ] && SCROLL=$((SCROLL-1)) ;;
+      esac ;;
+    *) : ;;
+  esac
+done
