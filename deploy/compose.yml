@@ -46,6 +46,18 @@ services:
       # O token do serviço (bearer do `/v1/ask`). O ficheiro, nunca a env:
       # um token numa env aparece em `docker inspect`.
       ATHENA_SERVICE_TOKEN_FILE: /run/secrets/athena_service_token
+      # ⚠️ **A credencial do provider.** Sem esta linha o contentor nao ve'
+      # chave NENHUMA (`MINIMAX_API_KEY`/`ANTHROPIC_*` AUSENTES, medido
+      # 2026-11-09) e a Athena responde trechos sem sintese para sempre —
+      # mesmo que o cofre do host tenha a chave. `llm.py` resolve
+      # `$ATHENA_SECRETS_DIR/minimax.env`; a pasta ja' esta' montada em
+      # `/run/secrets:ro`, portanto o ficheiro entrega-se assim:
+      #
+      #   secrets export | grep -E '^(MINIMAX_API_KEY|ANTHROPIC_BASE_URL)=' \
+      #     > deploy/secrets/minimax.env && chmod 600 deploy/secrets/minimax.env
+      #
+      # O ficheiro, nunca a env: um segredo numa env aparece em `docker inspect`.
+      ATHENA_SECRETS_DIR: /run/secrets
       # O MCP do vault é do **cockpit**, não do servidor. A env existe para
       # que o `doctor` aponte para lá e não para o loopback.
       ATHENA_MCP_URL: ${ATHENA_MCP_URL:-http://knowledge:27201/mcp}
