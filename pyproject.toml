@@ -23,6 +23,14 @@ dependencies = [
   # precisa de `websockets` — e a dependencia nao estava declarada ⇒ num
   # contentor limpo o WS nao sobe. Declarada em 2026-11-08 (dia zero da VPS).
   "websockets>=12",
+  # ⚠️ O braco denso do motor (`retrieval/vaultsearch.py`) faz
+  # `CREATE VIRTUAL TABLE … USING vec0` — e o `vec0` **vem desta extensao**.
+  # Nao estava declarada em lado nenhum: no contentor o `import sqlite_vec`
+  # falhava, o `except` dizia "vec_chunk table skipped" e o `executescript`
+  # do schema abortava a seguir com `no such module: vec0` ⇒ o indice nunca
+  # era construido. Medido 2026-11-09 na VPS (`athena-api-1`), no primeiro
+  # `sync-job.sh` real. Declarada aqui, como o `websockets` acima.
+  "sqlite-vec>=0.1.9",
 ]
 
 [project.optional-dependencies]

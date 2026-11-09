@@ -16,7 +16,22 @@ import time
 from typing import Iterable
 
 # ---------------------------------------------------------------- constants
-VAULT = r"G:\Other computers\My Laptop\notas_estudo"
+#: O vault a indexar. ⚠️ **Configuravel por env**, e tem de ser: no contentor o
+#: V1 vive em `/vault` (volume nomeado) e o portatil tem o caminho do Windows.
+#: A omissao mantem o caminho do portatil ⇒ o comportamento no PC nao muda.
+#:
+#: ⚠️ **Medido 2026-11-09 na VPS** (`athena-api-1`): esta copia do motor tinha
+#: o caminho **fixo** e ignorava `ATHENA_VAULT_ROOT`/`ATHENA_INDEX_PATH`, que o
+#: compose define ⇒ o rebuild dentro do contentor lia `G:\…` (que no Linux nao
+#: existe) e gravava `index.sqlite` no CWD. A correccao ja existia no substrato
+#: (`athena/retrieval/vaultsearch.py`, commitado) e **nunca** chegou ao repo de
+#: produto — a mesma familia do `HEFESTO_LEDGER_DIR` (§4.10 do relatorio
+#: multi-repo). ⛔ **divida declarada:** as duas copias divergem em 190/54
+#: linhas e nao ha gate de drift para o motor; o portao C3 cobre o
+#: `CONTRACT.md` e o `product.md`, nao o codigo.
+VAULT = os.environ.get("ATHENA_VAULT_ROOT", r"G:\Other computers\My Laptop\notas_estudo")
+#: Onde o indice e escrito. No contentor e o V2 (`/state/index.sqlite`, rw).
+INDEX_PATH = os.environ.get("ATHENA_INDEX_PATH", "index.sqlite")
 EMBED_DIM = 1536          # MiniMax embo-01 (1536 dims, per Spring AI javadoc)
 EMBED_MODEL = "embo-01"
 RRF_K = 60                # Cormack, Clarke & Buttcher, SIGIR 2009
@@ -122,15 +137,12 @@ CREATE INDEX IF NOT EXISTS ix_edges_dst  ON edges(dst_norm);
 CREATE INDEX IF NOT EXISTS ix_edges_dstid ON edges(dst_id);
 
 -- ------------------------------------------------------ dense vectors
--- sqlite-vec v0.1.9: vec0 table, one row per chunk.
--- NOTE: measured 197 ms p50 for a 1536-dim KNN over 24337 rows on this
--- machine - it is a linear scan with per-row decode. See design doc:
--- prefer usearch/hnswlib for the dense arm, keep sqlite-vec only if a
--- single-file deployment is worth 40x query latency.
-CREATE VIRTUAL TABLE IF NOT EXISTS vec_chunk USING vec0(
-  chunk_id INTEGER PRIMARY KEY,
-  embedding FLOAT[1536]
-);
+-- ⚠️ A tabela `vec0` **saiu** daqui em 2026-11-09: vive em `SCHEMA_VEC`, e só
+-- é criada quando a extensão `sqlite-vec` carregou. Motivo medido: no
+-- contentor da VPS (`athena-api-1`) o `sqlite_vec` não existe, o `except`
+-- abaixo imprimia *"vec_chunk table skipped"* — e depois este `executescript`
+-- rebentava com `sqlite3.OperationalError: no such module: vec0`. O aviso
+-- mentia: saltava o **load**, não a DDL. Ver `SCHEMA_VEC`.
 
 -- ---------------------------------------------------------- bookkeeping
 CREATE TABLE IF NOT EXISTS meta (
@@ -138,6 +150,31 @@ CREATE TABLE IF NOT EXISTS meta (
   value TEXT
 );
 """
+
+# --------------------------------------------------------------- SCHEMA_VEC
+#: A parte do schema que **só** existe quando a extensão `sqlite-vec` carregou.
+#:
+#: ⚠️ Separada do `SCHEMA` em 2026-11-09 por um defeito medido no contentor:
+#: sem a extensão, o `CREATE VIRTUAL TABLE … vec0` não compila e o
+#: `executescript(SCHEMA)` abortava o build inteiro — depois de o código ter
+#: anunciado *"vec_chunk table skipped"*. O build morria com
+#: `no such module: vec0`, e o índice **não** era construído por causa de um
+#: braço (o denso) que o próprio comentário do schema diz ser o dispensável
+#: (*"prefer usearch/hnswlib … keep sqlite-vec only if a single-file
+#: deployment is worth 40x query latency"*).
+#:
+#: ⇒ sem a extensão, o índice constrói-se **sem** o braço denso, e o build diz
+#: isso. Com ela, é criado como antes.
+#:
+#: NOTE: measured 197 ms p50 for a 1536-dim KNN over 24337 rows on the
+#: original machine — it is a linear scan with per-row decode.
+SCHEMA_VEC = """
+CREATE VIRTUAL TABLE IF NOT EXISTS vec_chunk USING vec0(
+  chunk_id INTEGER PRIMARY KEY,
+  embedding FLOAT[1536]
+);
+"""
+
 
 # ================================================================ CHUNKING
 def count_tokens(text: str) -> int:
@@ -383,7 +420,7 @@ def _checkpoint_existing(db_path):
         pass  # best effort: um indice que nao abre nao impede a promocao
 
 
-def build(vault=VAULT, db_path="index.sqlite"):
+def build(vault=VAULT, db_path=INDEX_PATH):
     """Constroi o indice e **promove-o atomicamente**.
 
     O rebuild faz-se para um ficheiro **temporario** e so substitui o indice
@@ -401,14 +438,24 @@ def build(vault=VAULT, db_path="index.sqlite"):
         if os.path.exists(stale):
             os.remove(stale)
     con = sqlite3.connect(tmp_path)
+    #: O braço denso só existe se a extensão carregar. ⚠️ Medido 2026-11-09 no
+    #: contentor da VPS: sem ela, o `except` imprimia "vec_chunk table skipped"
+    #: e o `executescript` do schema **inteiro** abortava com `no such module:
+    #: vec0` ⇒ o índice não era construído por causa de um braço dispensável.
+    #: Agora a DDL do `vec0` vive em `SCHEMA_VEC` e só corre quando a extensão
+    #: carregou — o aviso passa a ser verdade.
+    vec_ok = False
     try:
         import sqlite_vec
         con.enable_load_extension(True)
         sqlite_vec.load(con)
         con.enable_load_extension(False)
-    except Exception as e:  # vec0 table then cannot be created
-        print(f"WARNING: sqlite-vec unavailable ({e}); vec_chunk table skipped")
+        vec_ok = True
+    except Exception as e:  # sem a extensão: sem vec0, e o indice constroi-se
+        print(f"WARNING: sqlite-vec unavailable ({e}); indice construido SEM o braco denso")
     con.executescript(SCHEMA)
+    if vec_ok:
+        con.executescript(SCHEMA_VEC)
     t0 = time.perf_counter()
 
     files = []
@@ -738,7 +785,7 @@ if __name__ == "__main__":
     if "--build" in sys.argv:
         build()
     else:
-        con = sqlite3.connect("index.sqlite")
+        con = sqlite3.connect(INDEX_PATH)
         for q in sys.argv[1:] or ["embedding vector dimensions", "学习",
                                   "maturacao embeddings", "kubernetes deployment"]:
             res, stats = search(con, q)
