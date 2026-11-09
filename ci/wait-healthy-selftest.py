@@ -132,8 +132,12 @@ def main() -> int:
             f"· veredicto={veredicto!r} · {dt:.1f}s"
         )
         if not ok:
+            #: O stderr é o **progresso** do portão; quando o caso falha, é ele
+            #: que diz em que estado o portão ficou preso.
+            progresso = " | ".join(stderr.splitlines()[-2:]) if stderr else "(sem progresso)"
             falhas.append(
-                f"{nome}: exit={rc}, veredicto={veredicto!r} (esperava {rc_esperado}/{marca!r})"
+                f"{nome}: exit={rc}, veredicto={veredicto!r} "
+                f"(esperava {rc_esperado}/{marca!r}) · progresso: {progresso}"
             )
 
     if falhas:
