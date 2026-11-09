@@ -79,6 +79,81 @@ services:
       start_period: 30s
     restart: unless-stopped
 
+  # ─── O BOT (long-polling) ─────────────────────────────────────────────
+  #
+  # O processo que RECEBE as mensagens. Sem ele a `api` e o Mini App estão no
+  # ar e o bot está **MUDO** — medido 2026-11-09: só o `api` corria.
+  #
+  # ⚠️ **Esta definição vivia SÓ NO HOST, e o deploy apagou-a.**
+  # Medido a 2026-11-09: o `deploy/` da caixa tinha um `compose.yml` com este
+  # serviço; o do repo tinha **só o `api`**. O CD faz `scp -r deploy` ⇒ o
+  # ficheiro do repo sobrescreveu o do host ⇒ o `up -d --remove-orphans`
+  # **removeu o `athena-bot-1`** e o canal ficou mudo. O backup que restou
+  # (`compose.yml.bak-bot-20261109`, 04:53) é o de **antes** do bot: não havia
+  # cópia em lado nenhum.
+  # ⇒ **é a lição que o `AGENTS.md` já tem escrita** — *"um deploy nunca pode
+  # reverter a árvore viva"*. Uma definição de serviço que só existe na máquina
+  # não é configuração: é a próxima coisa que um deploy apaga.
+  #
+  # Vive NESTA imagem porque é a única que junta o vault (/vault), o índice
+  # (/state) e a credencial do modelo (/run/secrets) — o que o handler `/ask`
+  # (`athena.channel:ask`) lê in-process. O `telegram_channel` entra por
+  # MONTAGEM: o produto não depende do transporte no build (a direcção é o
+  # transporte chamar o produto).
+  #
+  # `restart: unless-stopped` é o "ficar acordado": sobe no boot e volta sozinho
+  # se o poller morrer. O healthcheck mede token + Bot API
+  # (`ops/bot-health.py`), que é a metade que o `Up` não responde.
+  bot:
+    image: ghcr.io/matheusmendes720/athena:${ATHENA_TAG:-latest}
+    command: ["python", "-m", "telegram_channel", "bot"]
+    environment:
+      PYTHONPATH: /opt/telegram/src
+      PYTHONUNBUFFERED: "1"
+      TELEGRAM_NAMESPACES: athena
+      TELEGRAM_VAR_DIR: /state/telegram
+      # UM só directório de segredos, montado pelo docker (nao por bind):
+      # `athena.llm` procura TELEGRAM_SECRETS_DIR/minimax.env ANTES de
+      # ATHENA_SECRETS_DIR, e um bind de FICHEIRO sobre um mount `ro` nao
+      # se pode criar (medido 2026-11-09: "read-only file system").
+      TELEGRAM_SECRETS_DIR: /run/secrets
+      ATHENA_SECRETS_DIR: /run/secrets
+      ATHENA_SERVICE_TOKEN_FILE: /run/secrets/athena_service_token
+      TELEGRAM_MINIAPP_BASE: ${TELEGRAM_MINIAPP_BASE:-https://vps-hetzner.tail78a4a0.ts.net/telegram}
+      ATHENA_VAULT_ROOT: /vault
+      ATHENA_INDEX_PATH: /state/index.sqlite
+      ATHENA_STATE_DIR: /state
+    secrets:
+      - athena_service_token
+      - minimax.env
+      - telegram-bot-token.env
+      - telegram-owner-ids.env
+    volumes:
+      - vault:/vault:ro
+      - state:/state
+      - /srv/telegram/src:/opt/telegram/src:ro
+      - /srv/telegram/ops/bot-health.py:/opt/telegram/ops/bot-health.py:ro
+      - /srv/telegram/ops/e2e-ask.py:/opt/telegram/ops/e2e-ask.py:ro
+    healthcheck:
+      test: ["CMD", "python", "/opt/telegram/ops/bot-health.py"]
+      interval: 60s
+      timeout: 15s
+      retries: 3
+      start_period: 20s
+    restart: unless-stopped
+
+secrets:
+  # ⚠️ Os quatro são **runtime**: sem o do provider o bot responde trechos sem
+  # síntese (o `stuck` de 2026-11-09), e sem o do bot não há poller nenhum.
+  athena_service_token:
+    file: ./secrets/athena_service_token
+  minimax.env:
+    file: ./secrets/minimax.env
+  telegram-bot-token.env:
+    file: /srv/telegram/secrets/telegram-bot-token.env
+  telegram-owner-ids.env:
+    file: /srv/telegram/secrets/telegram-owner-ids.env
+
 volumes:
   # O V1: o clone do vault (o `git pull` é do **job**, não do serviço).
   vault:
