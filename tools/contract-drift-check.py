@@ -57,6 +57,17 @@ aceita **continua a aparecer** no log de cada corrida, como «conhecido».
 `--emit-baseline` escreve-a — é o acto de **declarar** a dívida, não de a
 esconder.
 
+⚠️ **E o limite que se aprendeu a 2026-11-09: em documento DATADO, a citação é
+um snapshot.** O `docs/deep-dive/D4-athena.md` diz *"Medido em: 2026-11-02"* e
+cita `athena/src/athena/health.py:44` + `NotImplementedError`. A 2026-11-09
+outra sessão implementou o detector, o símbolo saiu do ficheiro, e o C5 acusou
+— **correctamente**, porque a citação já não aponta para o que apontava. Mas a
+regra do repo é que um documento datado **não se reescreve**: re-apontar a
+citação seria reescrever a medicação de 02/11 para parecer certa hoje. ⇒ para
+documentos datados, a baseline **é** o mecanismo certo: regista que alguém
+olhou e decidiu manter a histórica. O portão não sabe o que é um documento
+datado; a baseline sabe, porque é escrita por uma pessoa.
+
 **O hash é sobre o conteúdo normalizado em LF.** O `.gitattributes` do repo
 manda LF para os `.md`; o Windows checked-out pode trazer CRLF. CRLF **não** é
 divergência de contrato — é diferença de plataforma. Sem esta normalização o
