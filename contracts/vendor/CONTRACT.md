@@ -2,6 +2,22 @@
 
 <!-- medido: 2026-10-26 · topologia: 2026-11-04 (ver o aviso) · probe: `bridge/scripts/site-probe.py` -->
 
+> ⚠️ **Superfície assíncrona (decisão do dono, 2026-11-08).** O **WebSocket substitui o
+> SSE** na superfície do produto: cada produto serve **o seu** `/v1/ws` (no **mesmo** app
+> FastAPI/uvicorn — **nenhum** serviço novo), o `SSE` de `/v1/events` **deixa de ser a via
+> de progresso**, e o TUI passa a um **binário Go ARM64 estático** (`bubbletea`) que fala o
+> **envelope §3**. O bearer vai no header `Authorization` do **handshake** (nunca na query
+> string) e **um token ⇒ uma sessão WS activa** por produto.
+> Decisão: [`../adr/ADR-0044-o-ws-substitui-o-sse-e-o-tui-em-go.md`](../adr/ADR-0044-o-ws-substitui-o-sse-e-o-tui-em-go.md)
+> (✅ aceite 2026-11-08, D-1..D-6) · desenho: [`DESIGN-ws-tui-dual-branch.md`](./DESIGN-ws-tui-dual-branch.md)
+> (12 secções).
+> ⚠️ **Medido 2026-11-08:** o **código ainda não foi catching up** — o `/v1/ws` **não
+> existe** em nenhum dos dois produtos, o `websockets` **não está declarado** nos manifests
+> (`athena/pyproject.toml:15`, `hefesto/pyproject.toml:15` — só `fastapi` e `uvicorn`), e o
+> TUI Go **não existe**. ⇒ **esta secção descreve o que o código DEVE fazer** — e a regra
+> do repo vale: *quando o código e a spec discordam, a spec ganha*. ⇒ **o portão que
+> fecha esta secção é o gate de drift** (D-5 do ADR-0040), que ⛔ **ainda não existe**.
+>
 > ⚠️ **Topologia (decisão do dono, 2026-11-04).** Este PC **deixa de ser o host de produto**: passa a ser o **cockpit** — opera, transporta e guarda o substrato. Os produtos (`hefesto/` · `athena/` · `telegram/`) migram **inteiros** para repos cloud-native num servidor **Linux** dedicado (`docs/adr/ADR-0040-produtos-cloud-native-em-repos-proprios.md`, D-1..D-12). **Medido 2026-11-05:** a migração **ainda não aconteceu** — os três produtos continuam aqui, o VPS `167.233.192.242:22` não responde, e 9 das 10 rotas do tailnet dão **502**. Canónico: `docs/DESIGN-SYSTEM.html` §L10.
 >
 > **O sujeito do contrato muda; a forma, não.** Duas apps, **um** site. Este
@@ -45,6 +61,8 @@
 | Transporte | **No servidor**, o TLS é o **do próprio serviço** — o `tailscale serve` local **deixa de ser o plano de dados dos produtos** (`docs/adr/ADR-0040-produtos-cloud-native-em-repos-proprios.md:162`, D-2). **No cockpit**, o invariante continua: `tailscale serve` com bind `127.0.0.1` — **nunca** `0.0.0.0` |
 | Rota | uma por app: `/athena`, `/hefesto` — **ao lado** das existentes, nunca no lugar |
 | Auth | `Authorization: Bearer <token>`; o token **nunca** no código, nunca no git |
+| Superfície assíncrona | `/v1/ws` **em cada produto**, no **mesmo** app FastAPI/uvicorn — **nenhum** serviço novo; o SSE de `/v1/events` **deixa de ser a via de progresso** ([`../adr/ADR-0044-o-ws-substitui-o-sse-e-o-tui-em-go.md`](../adr/ADR-0044-o-ws-substitui-o-sse-e-o-tui-em-go.md) D-1 · D-2). ⛔ **não implementada** — medido 2026-11-08: **nenhum** dos dois produtos tem rota de WS |
+| Auth no WS | o **mesmo** bearer, no header `Authorization` do **handshake** — **nunca** na query string; **um token ⇒ uma sessão WS activa** por produto (o 2.º cliente do mesmo token ⇒ **409**) (D-4). ⚠️ o **portão de 30/h do push do bot** é **pré-requisito** do WS, não uma melhoria posterior (D-6) |
 | Prefixo | o servidor MCP do `knowledge` usa `/knowledge/mcp`; a app usa `/athena/<rota>` e o proxy **não** faz strip do prefixo (medido: `--set-path` faz strip) ⇒ o app monta a URL já com o prefixo |
 | Idempotência | instalar a rota é idempotente e **verificada por HTTP**, não por `tailscale serve status` — [`bridge/scripts/site-route.ps1`](../../bridge/scripts/site-route.ps1) (`-Path /athena -Port 27210`) |
 
@@ -65,13 +83,26 @@ Envelope único, para as duas apps:
 {"ok": true, "data": {...}, "error": null, "ms": 42, "degraded": []}
 ```
 
-| Rota | Método | Para que serve |
-|---|---|---|
-| `/health` | GET | vivo? **e** o que está degradado. Responde 200 **mesmo** degradado — quem decide é o corpo |
-| `/v1/ask` | POST | a pergunta (Athena: retrieval citado; Hefesto: pedido de execução) |
-| `/v1/status` | GET | o que o serviço está fazendo agora (job em curso, turno em curso) |
-| `/v1/sources` | GET | de onde veio a última resposta (notas, arquivos, comandos) |
-| `/v1/events` | GET (SSE) | progresso, para o TUI mostrar "pensando" |
+| Rota | Método | Athena | Hefesto | Para que serve |
+|---|---|---|---|---|
+| `/health` | GET | ✅ | ✅ | vivo? **e** o que está degradado. Responde 200 **mesmo** degradado — quem decide é o corpo |
+| `/v1/ask` | POST | ✅ | ❌ | a pergunta (Athena: retrieval citado). ⛔ **o Hefesto não tem** — ele é **só leitura**; o disparo é o G0 no Telegram |
+| `/v1/status` | GET | ✅ | ✅ | o que o serviço está fazendo agora (job em curso, turno em curso) |
+| `/v1/sources` | GET | ✅ | ❌ | de onde veio a última resposta (notas, arquivos, comandos) |
+| `/v1/ledger` | GET | ❌ | ✅ | o ledger append-only do Hefesto |
+| `/v1/artifacts` | GET | ❌ | ✅ | os artefactos publicados pelo bot |
+| `/v1/artifacts/{artifact_id}` | GET | ❌ | ✅ | um artefacto |
+| `/v1/diff/{artifact_id}` | GET | ❌ | ✅ | o diff de um artefacto |
+| `/v1/events` | GET (SSE) | ✅ | ❌ | ⚠️ **sai de circulação** — o progresso passa ao `/v1/ws` (ADR-0044 D-1). ⚠️ medido 2026-11-08: **ninguém** consumia esta rota |
+| `/v1/ws` | WS (upgrade) | ⛔ | ⛔ | **a** superfície assíncrona: progresso e comando assíncrono (ADR-0044 D-1 · D-2). ⛔ **não implementada** |
+
+⚠️ **O envelope é o contrato comum; as rotas NÃO são.** Este documento **dizia** que as
+duas apps implementavam a mesma lista — e a medição de **2026-11-08** mostra que a
+**intersecção são 2 rotas** (`/health`, `/v1/status`): a Athena implementa **5** e o
+Hefesto **6**, e **4** das do Hefesto **não estavam neste documento**. ⇒ ⇒ **regra:** *o
+que é comum escreve-se **comum**; o que é específico de um produto escreve-se **na
+coluna do produto** — porque uma lista que diz "as duas" e não é verdade é um **drift
+comUNITADO**.*
 
 Regras de comportamento:
 
@@ -80,6 +111,12 @@ Regras de comportamento:
 - **Tempo**: todo pedido tem prazo; vencido, devolve `degraded` e o motivo.
 - **Escrita no vault**: as tools MCP que mutam são **proibidas** por allowlist
   (`athena/contracts/tool-allowlist.json`); o serviço só lê.
+- ⚠️ **Onde vive uma degradação** (regra de **2026-11-08**, ADR-0044 C-2): o `degraded` do
+  **envelope** é uma **lista livre** ⇒ é lá que vive a degradação de **transporte**
+  (`backpressure` · `resume` · `auth`); o `degraded` do **`Turn`** é um **`enum` fechado**
+  (`motor` · `indice` · `bm25` · `dense` · `graph` · `llm` · `grounding`) verificado em
+  runtime ⇒ é lá que vive a degradação de **componente**. ⇒ **as duas listas existem e não
+  se tocam** ⇒ nenhum estado novo do WS **quebra** o `Turn`.
 
 ## 4. Saúde (o que conta como "de pé")
 
@@ -135,8 +172,10 @@ transporte.
 | Item | Regra |
 |---|---|
 | Onde | Termux no celular |
-| Canal | **HTTP no tailnet**, com o mesmo bearer do serviço (§1) — **não** SSH, **não** WebSocket. ⚠️ o tailnet deixa de ser **superfície de produto** e passa a ser **via privada** cockpit ⟷ cloud (ADR-0040 D-2) |
-| Cliente | um `curl`-like fino: `athena ask "..."` / `hefesto status` chamam o §3 |
+| Canal | **HTTP** para o pedido/resposta e **WSS** para o fluxo assíncrono, com o **mesmo** bearer do serviço (§1) — **não** SSH. ⚠️ **corrigido em 2026-11-08:** esta linha dizia *«**não** SSH, **não** WebSocket»* — a **decisão do dono** (ADR-0044 D-1) **inverteu** a segunda metade. O tailnet continua a ser **via privada** cockpit ⟷ cloud (ADR-0040 D-2) |
+| Cliente | um **binário Go ARM64 estático** (`bubbletea`), um por produto — `athena ask "..."` / `hefesto status` falam o **envelope §3** no WS (ADR-0044 D-3). ⚠️ o cliente `curl`+`jq` **actual** (`tui/`: 248 LOC em 4 ficheiros) **nunca correu no aparelho** (medido 2026-11-08: `~/bin` tem só `go`) ⇒ isto é ***greenfield***, **não** migração |
+| Instalação | `adb push` + `cat \| run-as com.termux sh -c 'cat > …'` — **medido 2026-11-08: 2048/2048 bytes** entregues. ⛔ o base64 **inline** (o caminho actual) **não aguenta** um binário: o tecto do Windows está entre **32 000** (passa) e **32 700** (falha) caracteres ⇒ ⇒ o instalador tem de mudar |
+| Host | **configurável**, nunca embebido — `BASE="${MOBILE_HARNESS_BASE:-…}"` (`tui/bin/athena:17`) ⇒ ⛔ **a porta no servidor segue por decidir** (ADR-0043 Q-5) |
 | Por que não SSH | o `ssh` celular→PC é recusado por falta de chave; e depender de SSH traz um daemon de cada lado para um canal que o tailnet já resolve |
 | Fallback | ADB (USB) para **operação**, nunca para consumo |
 
