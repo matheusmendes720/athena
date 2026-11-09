@@ -3,11 +3,11 @@
   "gate": {
     "name": "contract-drift-check",
     "version": "1.0.0",
-    "sha256": "21954728fa1db2ae84c877be383759d5cbca21851bd8542e97e9f946e9fb32e1"
+    "sha256": "715f0ff142e7d21dfc4e0c3959a3e25077169396a0e2658b1dacca88de7e8973"
   },
   "source": {
     "repo": "matheusmendes720/mobile-harness",
-    "ref": "9aa9015f989eb1215a0570e4266049bf683a29e2",
+    "ref": "f2db9b05fe8824b9f4237d2e99d8a8f700db5b71",
     "branch": "main"
   },
   "files": [

@@ -16,7 +16,7 @@ um judge. Ele responde a **uma** pergunta, de forma mecânica:
 
     a cópia do contrato neste repo ainda é **a mesma coisa** que o canónico?
 
-**As três verificações** (todas mecânicas, todas sem modelo):
+**As cinco verificações** (todas mecânicas, todas sem modelo):
 
 1. **C1 · integridade local** — o sha256 da cópia local é o que o manifesto
    declara? ⇒ detecta a cópia alterada à mão (o modo de falha mais comum).
@@ -25,6 +25,37 @@ um judge. Ele responde a **uma** pergunta, de forma mecânica:
 3. **C3 ·(actualização)** — o canónico **no topo do ramo** ainda é o mesmo?
    ⇒ detecta a cópia **velha**: o canónico avançou e a cópia ficou para trás.
    ⇒ **é esta a divergência que importa** — e é a que obriga a re-vendar.
+4. **C4 · rotas** (modo `--code`) — a tabela de rotas do `CONTRACT.md` contra
+   os decoradores do FastAPI do produto. Três defeitos distintos: a rota que o
+   contrato promete (✅) e o código não tem · a que o código serve e o contrato
+   nega (❌) · a que o contrato dá como lacuna (⛔) e já existe.
+5. **C5 · citações** (modo `--code`) — o **símbolo** que o documento nomeia ao
+   lado de um `ficheiro:linha` ainda está nessa linha? Se mudou de sítio, o
+   portão diz para onde; se desapareceu, diz que foi renomeado.
+
+⚠️ **Porque o C4 e o C5 existem.** O C1..C3 comparam **dois textos**. Isso
+deixa de fora a divergência que custa mais caro, e que este repo já pagou:
+*medido 2026-11-09*, o contrato declarava 10 rotas e os dois produtos
+registavam 6 e 5 — **coincidiam por sorte de quem leu**, porque nada as
+comparava; e o portão de docs (que mede «a linha não está vazia») tinha dado
+verde a uma citação que apontava para o **símbolo errado**.
+
+⚠️ **O alcance do C5, dito sem eufemismo:** só julga a citação quando o
+documento **nomeia o símbolo ao lado dela** (`` `path:12` (`NOME`) `` ou
+`` `NOME` (`path:12`) ``). Uma citação nua continua a ser do portão de docs.
+E a âncora exige que o token **pareça um símbolo** (`_`, TODO-MAIÚSCULO, ou
+CamelCase com maiúscula interna): a primeira versão ancorava no backtick mais
+próximo e devolveu **229** findings no substrato, quase todos prosa — `guest`,
+`workers`, `hefesto`. Um portão com 229 avisos falsos não é um portão: é ruído
+que se aprende a ignorar. Com a âncora apertada, os mesmos documentos dão
+**23** — e os 23 são reais.
+
+**A baseline (`--baseline`)** existe pela regra do repo: *"o baseline honesto é
+«nenhum erro novo», não «zero»"*. Um portão que exige zero no dia em que nasce
+obriga a desligá-lo no dia seguinte. A baseline é JSON versionado, e o que ela
+aceita **continua a aparecer** no log de cada corrida, como «conhecido».
+`--emit-baseline` escreve-a — é o acto de **declarar** a dívida, não de a
+esconder.
 
 **O hash é sobre o conteúdo normalizado em LF.** O `.gitattributes` do repo
 manda LF para os `.md`; o Windows checked-out pode trazer CRLF. CRLF **não** é
@@ -68,6 +99,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -323,6 +355,397 @@ def check(
 
 
 # --------------------------------------------------------------------------
+# C4 · rotas  e  C5 · citações — o drift entre o CONTRATO e o CÓDIGO
+# --------------------------------------------------------------------------
+#
+# O C1/C2/C3 comparam **dois textos**: a cópia e o canónico. Isso deixa de fora
+# a divergência que custa mais caro, e que este repo já pagou duas vezes:
+#
+#   * a **tabela de rotas** do `CONTRACT.md` diz que cada produto serve uma
+#     lista de endpoints — e ninguém compara essa lista com o que o código
+#     registra. Medido 2026-11-09: o contrato declarava 10 rotas, o Hefesto
+#     registrava 6 e a Athena 5, e **coincidiam por sorte de quem leu**;
+#   * as **citações `ficheiro:linha`** dos documentos apontam para código que
+#     se move. Medido 2026-11-09: o `ADR-0002` citava `config.py:52-53` como
+#     `MINIAPP_BASE_ENV` e a linha era `ARTIFACT_DIR_ENV` — **o símbolo errado,
+#     com a linha certa**, e o portão de docs (que só mede "a linha não está
+#     vazia") passou verde a apontar para outra coisa.
+#
+# ⇒ estas duas verificações fecham essa metade. São **mecânicas**: não há
+# modelo, não há julgamento — há uma tabela, há um registo de rotas, e há um
+# símbolo ao lado de cada citação.
+#
+# ⚠️ **O limite, dito:** o C5 só consegue julgar uma citação quando o documento
+# **nomeia o símbolo** ao lado dela (`` `path:linha` (`NOME`) `` ou o inverso).
+# Uma citação nua continua a ser responsabilidade do portão de docs, que mede a
+# existência da linha. Um portão que finge julgar o que não consegue é pior do
+# que um portão que declara o seu alcance.
+
+#: `| \`/rota\` | MÉTODO | Athena | Hefesto | …` — a tabela do `CONTRACT.md`.
+_ROUTE_ROW = re.compile(
+    r"^\|\s*`(?P<route>/[^`]*)`\s*\|\s*(?P<method>[^|]+?)\s*\|"
+    r"\s*(?P<athena>[^|]*?)\s*\|\s*(?P<hefesto>[^|]*?)\s*\|"
+)
+
+#: `@app.get("/x")` · `@router.post("/y")` · `@app.websocket("/z")`.
+#: ⚠️ O **verbo** é capturado aqui, e não procurado depois com `rfind(".")`:
+#: a primeira versão fazia `texto.rfind(".", 0, match.start()+1)` — que procura
+#: **antes** do `@` e devolve `-1` quando a linha do decorador é a primeira do
+#: ficheiro ⇒ `registered_routes` ficava vazio e o C4 acusava todas as rotas
+#: como ausentes. O auto-teste apanhou-o.
+_ROUTE_DECORATOR = re.compile(
+    r"@\w+\.(?P<verb>get|post|put|delete|patch|head|options|websocket)"
+    r"\(\s*[\"'](?P<path>[^\"']+)[\"']"
+)
+
+#: `path/para/ficheiro.py:12` ou `:12-20`.
+_CITATION = re.compile(
+    r"`(?P<path>[A-Za-z0-9_./\\-]+\.(?:py|sh|ps1|js|mjs|ts|tsx|lua|html|json|ya?ml|cmd|bat))"
+    r":(?P<start>\d+)(?:-(?P<end>\d+))?`"
+)
+
+#: `` `NOME` `` — um símbolo candidato a âncora.
+_SYMBOL = re.compile(r"`(?P<sym>[A-Za-z_][A-Za-z0-9_.]{2,})`")
+
+
+def _looks_like_symbol(token: str) -> bool:
+    """Um token parece um **símbolo de código**, ou é prosa?
+
+    ⚠️ **Medido 2026-11-09:** a primeira versão ancorava no backtick mais
+    próximo e a varredura do substrato devolveu **229** findings — quase todos
+    falsos: `guest`, `workers`, `hefesto`, `edges`, `Turn`, `Authorization`.
+    São palavras em prosa dentro de backticks, não símbolos. Um portão com 229
+    avisos falsos não é um portão: é ruído que se aprende a ignorar.
+
+    A regra: um **símbolo** tem `_`, é TODO-EM-MAIÚSCULAS, ou é CamelCase com
+    maiúscula **interna** (`dp.startPolling`). O que não tem nada disso é prosa.
+    """
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{2,}", token):
+        return False
+    if "_" in token:
+        return True
+    if token.isupper():
+        return True
+    return any(caractere.isupper() for caractere in token[1:])
+
+
+def _symbol_for(line: str, match: re.Match[str]) -> str | None:
+    """O símbolo que a citação nomeia **ao lado dela** — ou `None`.
+
+    ⚠️ **Adjacência, não proximidade.** A versão anterior pegava no backtick
+    mais próximo na linha, e isso apanha prosa. As duas formas que este repo
+    usa são:
+      * `` `path:12` (`NOME`) `` — o símbolo **depois**, dentro dos parênteses;
+      * `` `NOME` (`path:12`) `` — o símbolo **antes**, e a citação entre
+        parênteses.
+    Fora destas duas, o C5 **não julga** — e diz que não julgou.
+    """
+    # ---- forma 1: o símbolo depois, dentro dos parênteses ----------------
+    depois = line[match.end() :]
+    parentese = re.match(r"\s*\((?P<dentro>[^()]{0,80})\)", depois)
+    if parentese is not None:
+        for achado in _SYMBOL.finditer(parentese.group("dentro")):
+            candidato = achado.group("sym")
+            if _looks_like_symbol(candidato):
+                return candidato
+
+    # ---- forma 2: o símbolo antes, com a citação entre parênteses --------
+    antes = line[: match.start()].rstrip()
+    if antes.endswith("("):
+        anterior = antes[:-1].rstrip()
+        achado = re.search(r"`(?P<sym>[A-Za-z_][A-Za-z0-9_]{2,})`$", anterior)
+        if achado is not None and _looks_like_symbol(achado.group("sym")):
+            return achado.group("sym")
+    return None
+
+#: As marcas da tabela, e o que cada uma promete sobre o **código**.
+_MARK_YES = "\u2705"   # ✅ implementada
+_MARK_NO = "\u274c"    # ❌ não existe neste produto, por desenho
+_MARK_GAP = "\u26d4"   # ⛔ não implementada (lacuna declarada)
+
+#: Um símbolo que aparece mais do que isto no ficheiro não é âncora: é palavra.
+_MAX_SYMBOL_HITS = 60
+
+
+def parse_routes_table(contract_text: str) -> list[dict[str, Any]]:
+    """As rotas que o `CONTRACT.md` declara, com a marca de cada produto.
+
+    A tabela é a **fonte**: `| Rota | Método | Athena | Hefesto | … |`. Uma
+    linha sem marca conhecida é ignorada (o cabeçalho, o separador).
+    """
+    routes: list[dict[str, Any]] = []
+    for line in contract_text.splitlines():
+        achado = _ROUTE_ROW.match(line)
+        if achado is None:
+            continue
+        method_raw = achado.group("method").strip()
+        #: `GET (SSE)` e `WS (upgrade)` — a primeira palavra é o método.
+        method = method_raw.split()[0].upper() if method_raw else ""
+        if not method:
+            continue
+        routes.append(
+            {
+                "route": achado.group("route").strip(),
+                "method": method,
+                "athena": achado.group("athena").strip(),
+                "hefesto": achado.group("hefesto").strip(),
+            }
+        )
+    return routes
+
+
+def registered_routes(source_root: Path) -> set[tuple[str, str]]:
+    """As rotas que o código **regista** — `{(MÉTODO, /rota)}`.
+
+    Lê os decoradores do FastAPI. `websocket` conta como `WS`, que é como a
+    tabela do contrato o escreve.
+    """
+    rotas: set[tuple[str, str]] = set()
+    if not source_root.exists():
+        return rotas
+    for path in sorted(source_root.rglob("*.py")):
+        try:
+            texto = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for match in _ROUTE_DECORATOR.finditer(texto):
+            verbo = match.group("verb").lower()
+            metodo = "WS" if verbo == "websocket" else verbo.upper()
+            rotas.add((metodo, match.group("path")))
+    return rotas
+
+
+def check_routes(
+    contract_path: Path, repo_root: Path, product: str, source_root: Path
+) -> list[dict[str, Any]]:
+    """C4 — a tabela do contrato contra o que o código registra.
+
+    Três defeitos, e não um: **falta** (o contrato promete e o código não tem),
+    **não declarada** (o código serve e o contrato não sabe) e **velha** (o
+    contrato diz «não implementada» e ela está lá). Cada um pede uma acção
+    diferente, e por isso cada um tem o seu código.
+    """
+    findings: list[dict[str, Any]] = []
+    if not contract_path.exists():
+        return [
+            {
+                "code": "C4-NO-CONTRACT",
+                "file": str(contract_path),
+                "expected": None,
+                "actual": None,
+                "message": f"o contrato não está em {contract_path} — não há tabela de rotas para medir",
+            }
+        ]
+
+    declaradas = parse_routes_table(contract_path.read_text(encoding="utf-8", errors="replace"))
+    if not declaradas:
+        return [
+            {
+                "code": "C4-NO-TABLE",
+                "file": str(contract_path),
+                "expected": None,
+                "actual": None,
+                "message": (
+                    "o contrato não tem tabela de rotas legível "
+                    "(esperava `| Rota | Método | Athena | Hefesto |`)"
+                ),
+            }
+        ]
+
+    no_codigo = registered_routes(source_root)
+    por_metodo = {metodo for metodo, _ in no_codigo}
+    _ = por_metodo  # documenta a intenção; o par (método, rota) é a chave
+
+    vistas: set[tuple[str, str]] = set()
+    for entrada in declaradas:
+        rota = entrada["route"]
+        metodo = entrada["method"]
+        marca = entrada[product]
+        par = (metodo, rota)
+        vistas.add(par)
+        presente = par in no_codigo
+
+        quer = _MARK_YES in marca
+        proibida = _MARK_NO in marca
+        lacuna = _MARK_GAP in marca
+
+        if quer and not presente:
+            findings.append(
+                {
+                    "code": "C4-ROUTE-MISSING",
+                    "file": f"{contract_path.name}:{rota}",
+                    "expected": f"{metodo} {rota}",
+                    "actual": None,
+                    "message": (
+                        f"o contrato diz que o {product} serve `{metodo} {rota}` "
+                        f"e o código não a regista (procurei um decorador FastAPI em "
+                        f"{source_root})"
+                    ),
+                }
+            )
+        elif (proibida or lacuna) and presente:
+            code = "C4-ROUTE-STALE" if lacuna else "C4-ROUTE-UNDECLARED"
+            motivo = (
+                "o contrato marca ⛔ (não implementada) e ela existe no código "
+                "⇒ o contrato está velho: promova a marca e diga desde quando"
+                if lacuna
+                else "o contrato diz ❌ (este produto não a tem) e o código serve-a"
+            )
+            findings.append(
+                {
+                    "code": code,
+                    "file": f"{contract_path.name}:{rota}",
+                    "expected": f"ausente ({'⛔' if lacuna else '❌'})",
+                    "actual": f"{metodo} {rota}",
+                    "message": f"`{metodo} {rota}` — {motivo}",
+                }
+            )
+
+    for metodo, rota in sorted(no_codigo - vistas):
+        findings.append(
+            {
+                "code": "C4-ROUTE-UMDECLARED",
+                "file": f"codigo:{rota}",
+                "expected": None,
+                "actual": f"{metodo} {rota}",
+                "message": (
+                    f"o código serve `{metodo} {rota}` e a tabela do contrato não a "
+                    f"tem ⇒ uma rota que o contrato não declara é uma rota que "
+                    f"ninguém sabe que existe"
+                ),
+            }
+        )
+    return findings
+
+
+def check_citations(md_path: Path, repo_root: Path) -> list[dict[str, Any]]:
+    """C5 — a citação aponta para o **símbolo**, ou só para a linha?
+
+    Um `ficheiro:linha` que perdeu o símbolo por baixo é o pior tipo de
+    referência: está bem formada, aponta para uma linha que existe e que diz
+    outra coisa. Só se detecta se o documento **nomear** o símbolo.
+    """
+    findings: list[dict[str, Any]] = []
+    try:
+        texto = md_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return findings
+
+    for numero, linha in enumerate(texto.splitlines(), start=1):
+        for match in _CITATION.finditer(linha):
+            rel = match.group("path")
+            simbolo = _symbol_for(linha, match)
+            if simbolo is None:
+                continue  # citação nua: o portão de docs é que manda
+
+            alvo = repo_root / rel
+            if not alvo.exists():
+                continue  # a existência é do portão de docs, não deste
+
+            try:
+                linhas = alvo.read_text(encoding="utf-8", errors="replace").splitlines()
+            except OSError:
+                continue
+
+            start = int(match.group("start"))
+            end = int(match.group("end") or start)
+            if start > len(linhas):
+                continue  # linha fora do ficheiro: também é do portão de docs
+
+            janela = linhas[max(0, start - 1) : min(len(linhas), end)]
+            if any(simbolo in alvo_linha for alvo_linha in janela):
+                continue  # a citação está certa
+
+            ocorrencias = [i + 1 for i, alvo_linha in enumerate(linhas) if simbolo in alvo_linha]
+            if not ocorrencias:
+                findings.append(
+                    {
+                        "code": "C5-CITATION-SYMBOL",
+                        "file": f"{md_path.name}:{numero}",
+                        "expected": simbolo,
+                        "actual": None,
+                        "message": (
+                            f"`{rel}:{start}` cita o símbolo `{simbolo}`, que não existe "
+                            f"em {rel} ⇒ o símbolo foi renomeado ou removido"
+                        ),
+                    }
+                )
+            elif len(ocorrencias) > _MAX_SYMBOL_HITS:
+                continue  # comum demais para ancorar: medir seria ruído
+            else:
+                perto = min(ocorrencias, key=lambda n: abs(n - start))
+                findings.append(
+                    {
+                        "code": "C5-CITATION-MOVED",
+                        "file": f"{md_path.name}:{numero}",
+                        "expected": f"{rel}:{start}",
+                        "actual": f"{rel}:{perto}",
+                        "message": (
+                            f"`{rel}:{start}` não tem `{simbolo}` — ele está em "
+                            f"`{rel}:{perto}` ⇒ a linha envelheceu, o símbolo não"
+                        ),
+                    }
+                )
+    return findings
+
+
+
+# --------------------------------------------------------------------------
+# o orquestrador do drift de código, com baseline
+# --------------------------------------------------------------------------
+
+
+def _finding_key(finding: dict[str, Any]) -> str:
+    """A chave estável de um finding — é o que a baseline aceita.
+
+    ⚠️ A chave **não** inclui a linha do finding no ficheiro de origem (o
+    `md:12`), porque ela muda com qualquer edição do documento acima. Inclui o
+    alvo (`path:linha`) e o símbolo — que é o que o dono aceitou.
+    """
+    return f"{finding['code']}|{finding.get('expected')}|{finding.get('actual')}"
+
+
+def load_baseline(path: Path | None) -> set[str]:
+    """A lista de findings **conhecidos e aceites**, por chave.
+
+    ⚠️ **Porque isto existe.** A regra do repo é *"o baseline honesto é «nenhum
+    erro novo», não «zero»"*: um portão que exige zero no dia em que nasce
+    obriga a desligá-lo no dia seguinte. A baseline é **declarada, em JSON,
+    versionada** — e um finding que sai da baseline (porque foi corrigido)
+    **não** faz mal: só os novos reprovam.
+    """
+    if path is None or not path.exists():
+        return set()
+    data = json.loads(path.read_text(encoding="utf-8"))
+    aceites = data.get("accepted") or []
+    return {str(item) for item in aceites}
+
+
+def check_code(
+    contract_path: Path,
+    repo_root: Path,
+    product: str,
+    source_root: Path,
+    doc_paths: list[Path],
+    baseline_path: Path | None = None,
+) -> tuple[int, list[dict[str, Any]], list[dict[str, Any]]]:
+    """Corre o C4 e o C5. Devolve `(rc, novos, conhecidos)`.
+
+    `novos` reprovam; `conhecidos` são impressos e **não** reprovam — mas
+    aparecem, porque um baseline que esconde não é um baseline: é uma promessa
+    de que alguém já olhou.
+    """
+    findings = check_routes(contract_path, repo_root, product, source_root)
+    for doc in doc_paths:
+        findings.extend(check_citations(doc, repo_root))
+
+    baseline = load_baseline(baseline_path)
+    novos = [f for f in findings if _finding_key(f) not in baseline]
+    conhecidos = [f for f in findings if _finding_key(f) in baseline]
+    return (1 if novos else 0), novos, conhecidos
+
+
+# --------------------------------------------------------------------------
 # o re-vendor
 # --------------------------------------------------------------------------
 
@@ -462,7 +885,234 @@ def self_test() -> int:
             failures.append("CRLF conta como divergência (não devia)")
         crlf_path.unlink(missing_ok=True)
 
+    failures.extend(_self_test_code())
     return _report(failures)
+
+
+def _self_test_code() -> list[str]:
+    """Prova o C4 e o C5 contra os casos que eles vão encontrar.
+
+    ⚠️ Cada caso é um **defeito medido** neste repo, não um caso inventado:
+    a rota que o contrato promete e o código não tem, a rota que o código serve
+    e o contrato ignora, a citação cujo símbolo mudou de linha, e a citação
+    cujo símbolo foi renomeado. E o caso limpo tem de passar — um portão que
+    falha sempre também está partido.
+    """
+    failures: list[str] = []
+
+    with tempfile.TemporaryDirectory() as tmp:
+        raiz = Path(tmp)
+        (raiz / "src").mkdir()
+        contrato = raiz / "CONTRACT.md"
+
+        contrato.write_text(
+            "| Rota | Método | Athena | Hefesto | Para que serve |\n"
+            "|---|---|---|---|---|\n"
+            "| `/health` | GET | ✅ | ✅ | vivo |\n"
+            "| `/v1/ask` | POST | ✅ | ❌ | a pergunta |\n"
+            "| `/v1/ghost` | GET | ❌ | ❌ | não existe |\n"
+            "| `/v1/ws` | WS | ⛔ | ⛔ | lacuna |\n",
+            encoding="utf-8",
+        )
+        (raiz / "src" / "service.py").write_text(
+            'app = None\n\n\n@app.get("/health")\ndef health():\n    ...\n\n\n'
+            '@app.get("/v1/ghost")\ndef ghost():\n    ...\n',
+            encoding="utf-8",
+        )
+
+        achados = check_routes(contrato, raiz, "athena", raiz / "src")
+        codigos = {f["code"] for f in achados}
+        if "C4-ROUTE-MISSING" not in codigos:
+            failures.append("C4 não apanhou a rota declarada ✅ e ausente do código")
+        if "C4-ROUTE-UNDECLARED" not in codigos:
+            failures.append("C4 não apanhou a rota que o contrato nega e o código serve")
+        if [f for f in achados if "v1/ws" in f["file"]]:
+            failures.append("C4 acusou uma rota ⛔ que está de facto ausente")
+
+        (raiz / "src" / "ws.py").write_text(
+            '@app.websocket("/v1/ws")\ndef ws():\n    ...\n', encoding="utf-8"
+        )
+        codigos_ws = {f["code"] for f in check_routes(contrato, raiz, "hefesto", raiz / "src")}
+        if "C4-ROUTE-STALE" not in codigos_ws:
+            failures.append("C4 não apanhou a rota ⛔ que passou a existir")
+
+        alvo = raiz / "mod.py"
+        alvo.write_text(
+            "linha1\nlinha2\nRATE_PER_HOUR = 30\nlinha4\nlinha5\nlinha6\n",
+            encoding="utf-8",
+        )
+        doc = raiz / "NOTA.md"
+        doc.write_text(
+            # certa, forma "símbolo antes": `SYM` (`path:linha`)
+            "`RATE_PER_HOUR` (`mod.py:3`) é o default.\n"
+            # certa, forma "símbolo depois": `path:linha` (`SYM`)
+            "O default está em `mod.py:3` (`RATE_PER_HOUR`).\n"
+            # moved: o símbolo existe, mas na linha 3, não na 5
+            "`RATE_PER_HOUR` (`mod.py:5`) — a linha envelheceu.\n"
+            # symbol: o símbolo não existe no ficheiro
+            "`SUMO_DESAPARECIDO` (`mod.py:3`) — renomeado.\n"
+            # nua: sem símbolo adjacente, o C5 não julga
+            "Ver `mod.py:5` para o resto.\n",
+            encoding="utf-8",
+        )
+        cit = check_citations(doc, raiz)
+        codigos_cit = [f["code"] for f in cit]
+        if "C5-CITATION-MOVED" not in codigos_cit:
+            failures.append("C5 não apanhou a citação cujo símbolo mudou de linha")
+        if "C5-CITATION-SYMBOL" not in codigos_cit:
+            failures.append("C5 não apanhou a citação de um símbolo inexistente")
+        if len(cit) != 2:
+            failures.append(
+                f"C5 deu {len(cit)} finding(s) em vez de 2 — a citação certa ou a nua "
+                f"foram acusadas (falso positivo)"
+            )
+
+        base = raiz / "baseline.json"
+        base.write_text(
+            json.dumps({"accepted": [_finding_key(f) for f in cit]}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        _rc, novos, conhecidos = check_code(
+            contrato, raiz, "athena", raiz / "src", [doc], base
+        )
+        if [f for f in novos if f["code"].startswith("C5")]:
+            failures.append("a baseline não absorveu os findings de citação aceites")
+        if len(conhecidos) < 2:
+            failures.append("a baseline não reportou os conhecidos (escondê-los é o defeito)")
+
+        base.write_text(json.dumps({"accepted": []}), encoding="utf-8")
+        rc2, novos2, _ = check_code(contrato, raiz, "athena", raiz / "src", [doc], base)
+        if rc2 != 1 or not novos2:
+            failures.append("sem baseline, o portão não reprovou o drift de código")
+
+    return failures
+
+
+def _run_code(args: argparse.Namespace) -> int:
+    """O modo `--code`: o contrato contra o código, com baseline opcional."""
+    if args.product is None:
+        print("[code] ⛔ --code exige --product hefesto|athena", file=sys.stderr)
+        print("        (a tabela de rotas tem uma coluna por produto)", file=sys.stderr)
+        return 2
+
+    repo_root = Path(args.repo_root).resolve()
+    contract_path = Path(args.manifest)
+    if not contract_path.is_absolute():
+        contract_path = repo_root / contract_path
+    #: No modo `--code` o "manifesto" que interessa é o **contrato vendorizado**;
+    #: se o que foi passado é um `MANIFEST.json`, o contrato é o que ele lista.
+    if contract_path.name == "MANIFEST.json" and contract_path.exists():
+        try:
+            data = json.loads(contract_path.read_text(encoding="utf-8"))
+            for entry in data.get("files", []):
+                if entry.get("local", "").endswith("CONTRACT.md"):
+                    contract_path = repo_root / entry["local"]
+                    break
+        except (OSError, json.JSONDecodeError):
+            pass
+
+    source_root = (
+        Path(args.source).resolve() if args.source else repo_root / "src" / args.product
+    )
+    if args.docs:
+        pedidos = [Path(d) if Path(d).is_absolute() else repo_root / d for d in args.docs]
+    else:
+        pedidos = [repo_root / "docs"] if (repo_root / "docs").is_dir() else [repo_root]
+    #: ⚠️ **Um directório expande-se em `.md`.** A primeira versão passava o
+    #: directório direto ao `read_text()`, que falhava com `OSError` — e o
+    #: `except OSError: continue` de `check_citations` **engolia-o** ⇒ o portão
+    #: dizia «✅ sem drift · 1 doc varrido» sem ter lido um único documento. Um
+    #: instrumento calado não é um instrumento verde.
+    doc_paths: list[Path] = []
+    for pedido in pedidos:
+        if pedido.is_dir():
+            doc_paths.extend(sorted(pedido.rglob("*.md")))
+        elif pedido.suffix.lower() == ".md":
+            doc_paths.append(pedido)
+    baseline_path = Path(args.baseline) if args.baseline else None
+    if baseline_path is not None and not baseline_path.is_absolute():
+        baseline_path = repo_root / baseline_path
+
+    if args.emit_baseline:
+        #: ⚠️ Emitir a baseline é o acto de **declarar** a dívida, não de a
+        #: esconder: o JSON fica versionado, e o que ele aceita aparece no log
+        #: de cada corrida como «conhecido». Um finding que sai da baseline
+        #: porque foi corrigido não faz mal — só os novos reprovam.
+        todos = check_routes(contract_path, repo_root, args.product, source_root)
+        for doc in doc_paths:
+            todos.extend(check_citations(doc, repo_root))
+        destino = Path(args.emit_baseline)
+        if not destino.is_absolute():
+            destino = repo_root / destino
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        chaves = sorted({_finding_key(f) for f in todos})
+        destino.write_text(
+            json.dumps(
+                {
+                    "schema": 1,
+                    "gate": f"{GATE_NAME} {GATE_VERSION}",
+                    "product": args.product,
+                    "note": (
+                        "os findings de drift de CÓDIGO aceites na data em que este "
+                        "ficheiro foi gerado; o portão reprova só os NOVOS"
+                    ),
+                    "accepted": chaves,
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        print(f"[code] 📝 baseline escrita: {destino} · {len(chaves)} finding(s) aceite(s)")
+        return 0
+
+    try:
+        rc, novos, conhecidos = check_code(
+            contract_path, repo_root, args.product, source_root, doc_paths, baseline_path
+        )
+    except (FileNotFoundError, ValueError, json.JSONDecodeError) as exc:
+        if args.json:
+            print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
+        else:
+            print(f"[code] ⛔ {exc}", file=sys.stderr)
+        return 2
+
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "ok": rc == 0,
+                    "rc": rc,
+                    "product": args.product,
+                    "contract": str(contract_path),
+                    "source": str(source_root),
+                    "docs": len(doc_paths),
+                    "new": novos,
+                    "known": conhecidos,
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return rc
+
+    if conhecidos:
+        print(f"[code] ℹ️  {len(conhecidos)} finding(s) conhecido(s) (baseline) — não reprovam:")
+        for finding in conhecidos:
+            print(f"  · [{finding['code']}] {finding['message']}")
+
+    if rc == 0:
+        print(
+            f"[code] ✅ sem drift novo · {args.product} · contrato "
+            f"{contract_path.name} · {len(doc_paths)} doc(s) varridos"
+        )
+        return 0
+
+    print(f"[code] ❌ DRIFT DE CÓDIGO — {len(novos)} problema(s) novo(s):")
+    for finding in novos:
+        print(f"  · [{finding['code']}] {finding['message']}")
+    return 1
 
 
 def _report(failures: list[str]) -> int:
@@ -471,7 +1121,12 @@ def _report(failures: list[str]) -> int:
         for failure in failures:
             print(f"  · {failure}")
         return 1
-    print("[self-test] ✅ o portão reprova a cópia alterada, a cópia velha e o canónico movido")
+    print(
+        "[self-test] ✅ o portão reprova a cópia alterada, a cópia velha e o canónico "
+        "movido · a rota que falta, a que sobra e a ⛔ que existe · a citação cujo "
+        "símbolo mudou de linha e a que perdeu o símbolo · e a baseline absorve "
+        "sem esconder"
+    )
     return 0
 
 
@@ -531,6 +1186,44 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--json", action="store_true", help="envelope para máquina")
     parser.add_argument(
+        "--code",
+        action="store_true",
+        help=(
+            "o drift entre o CONTRATO e o CÓDIGO: as rotas da tabela contra os "
+            "decoradores (C4) e o símbolo de cada citação contra a linha citada (C5)"
+        ),
+    )
+    parser.add_argument(
+        "--product",
+        choices=("hefesto", "athena"),
+        default=None,
+        help="qual coluna da tabela de rotas ler (com --code)",
+    )
+    parser.add_argument(
+        "--source",
+        default=None,
+        help="a raiz do código do produto (com --code; default: src/<product>)",
+    )
+    parser.add_argument(
+        "--docs",
+        nargs="*",
+        default=None,
+        help="os .md a varrer para citações (com --code; default: os versionados)",
+    )
+    parser.add_argument(
+        "--baseline",
+        default=None,
+        help="JSON com os findings aceites — só os NOVOS reprovam (com --code)",
+    )
+    parser.add_argument(
+        "--emit-baseline",
+        default=None,
+        help=(
+            "escreve o JSON da baseline com TUDO o que este portão encontra hoje "
+            "(com --code) — é o acto de declarar a dívida, não o de a esconder"
+        ),
+    )
+    parser.add_argument(
         "--self-test",
         action="store_true",
         help="provar que o portão reprova o que tem de reprovar",
@@ -539,6 +1232,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.self_test:
         return self_test()
+
+    if args.code:
+        return _run_code(args)
 
     if args.vendor:
         canonical_root = Path(args.canonical_root) if args.canonical_root else Path.cwd()

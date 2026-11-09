@@ -1,0 +1,7 @@
+{
+  "schema": 1,
+  "gate": "contract-drift-check 1.0.0",
+  "product": "athena",
+  "note": "os findings de drift de CÓDIGO aceites na data em que este ficheiro foi gerado; o portão reprova só os NOVOS",
+  "accepted": []
+}

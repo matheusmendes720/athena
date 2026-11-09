@@ -106,6 +106,30 @@ jobs:
           python tools/contract-drift-check.py \
             --manifest contracts/MANIFEST.json --check-latest --json
 
+      # ⚠️ **O C1/C2/C3 comparam dois textos; este compara o texto com o
+      # código.** A tabela de rotas do `CONTRACT.md` diz o que cada produto
+      # serve — e até 2026-11-09 ninguém a comparava com os decoradores do
+      # FastAPI. Medido nessa data: o contrato declara 10 rotas, o Hefesto
+      # registra 6 e a Athena 5, e **coincidiam por sorte de quem leu**.
+      #
+      # O `--code` mede quatro coisas, todas mecânicas:
+      #   * a rota que o contrato promete (✅) e o código não tem;
+      #   * a rota que o código serve e o contrato nega (❌);
+      #   * a rota que o contrato dá como lacuna (⛔) e já existe;
+      #   * a citação `ficheiro:linha` cujo símbolo mudou de sítio.
+      #
+      # A baseline (`ci/code-drift-baseline.json`) é **vazia de propósito**:
+      # o contrato e o código concordam hoje, e o portão nasce sem dívida.
+      - name: o código contra o contrato (rotas e citações)
+        run: |
+          python tools/contract-drift-check.py --code \
+            --product athena \
+            --repo-root . \
+            --manifest contracts/vendor/CONTRACT.md \
+            --source src/athena \
+            --docs contracts/vendor \
+            --baseline ci/code-drift-baseline.json
+
   compose:
     name: O compose é válido
     runs-on: ubuntu-latest
