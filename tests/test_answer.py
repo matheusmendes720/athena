@@ -7,6 +7,7 @@ inventa nada.
 
 from __future__ import annotations
 
+import logging
 import sys
 
 import pytest
@@ -85,6 +86,35 @@ def test_llm_que_falha_degrada_e_nao_levanta():
     assert res.error == "HTTP 401"
     assert "llm" in res.degraded
     assert res.grounded is False
+
+
+def test_o_motivo_da_falha_do_modelo_e_dito_no_log(caplog):
+    """A razão da falha tem de SAIR — o journal não a pode guardar.
+
+    ⚠️ **Medido a 2026-11-09 na caixa:** 12 dos 18 turnos com
+    `verdict: "stuck"` e `degraded: ["llm"]`, e **nenhum** dizia porquê. O
+    `Answer.error` guardava a mensagem e ninguém a lia; o `Turn` não a pode
+    guardar (o schema fecha `degraded` a um enum e o objecto é
+    `additionalProperties: false`). `docker logs` passou a ser a superfície
+    onde ela aparece.
+
+    Sem este teste, o `_LOG.warning` pode desaparecer numa limpeza e o
+    produto volta a falhar em silêncio — que é o defeito, não o sintoma.
+    """
+    psg = passages([_Candidate("a.md")])
+
+    def fake_llm(prompt: str, system: str | None = None):
+        raise RuntimeError("o modelo respondeu HTTP 401")
+
+    with caplog.at_level(logging.WARNING, logger="athena.answer"):
+        res = answer("q", psg, llm=fake_llm)
+
+    #: O veredicto não muda: continua a degradar e a não levantar.
+    assert res.text == ""
+    assert "llm" in res.degraded
+    #: O que passa a existir: a mensagem, no registo de quem opera.
+    assert "HTTP 401" in caplog.text
+    assert "athena.answer" in caplog.text
 
 
 def test_cliente_do_modelo_ausente_degrada_e_nao_levanta(monkeypatch):

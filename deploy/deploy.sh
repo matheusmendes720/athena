@@ -107,6 +107,25 @@ if [ ! -s "${SERVICE_TOKEN_FILE}" ]; then
 fi
 echo "→ token do serviço presente"
 
+# ⚠️ **A credencial do provider é o SEGUNDO runtime — e faltava.**
+#
+# Medido na caixa a 2026-11-09: o journal tinha **12 de 18** turnos com
+# `verdict: "stuck"`, todos com `degraded: ["llm"]`, todos em 20-2890 ms
+# (recusa imediata, não timeout). O `deploy.sh` exigia o token e **não**
+# exigia `deploy/secrets/minimax.env` ⇒ o contentor sobe, o `/health` devolve
+# 200 (só mede o índice), o Docker diz `healthy`, o deploy declara
+# `✅ publicado` — e cada pergunta volta `answer: ""`.
+#
+# As duas credenciais são o mesmo tipo de coisa: sem elas o serviço **parece**
+# inteiro e não serve. O portão vive em `deploy/check-credentials.sh` (para se
+# poder testar sozinho) e o `ci/check-credentials-selftest.py` prova-o.
+if ! SECRETS_FILE="${SECRETS_FILE:-deploy/secrets/minimax.env}" \
+     bash deploy/check-credentials.sh; then
+  echo "   ⇒ sem a chave, NENHUMA resposta tem síntese: o veredicto sai"
+  echo "     'stuck' com answer vazio, e o contentor continua 'healthy'."
+  exit 1
+fi
+
 # ------------------------------------------------- 1. a tag de rollback
 # Guarda-se **antes** de mudar: depois do `up` já não se sabe o que estava a
 # correr.

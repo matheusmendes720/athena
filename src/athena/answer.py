@@ -22,10 +22,15 @@ nao tocar a rede).
 
 from __future__ import annotations
 
+import logging
 import re
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
+
+#: O log desta camada. ⚠️ **Existe por causa de um defeito medido**, não por
+#: gosto: ver o `except` do `answer()`.
+_LOG = logging.getLogger("athena.answer")
 
 #: quantos trechos vao para o modelo
 PASSAGES = 6
@@ -135,6 +140,23 @@ def answer(question: str, psg: list[Passage], degraded: list[str] | None = None,
         text = ""
         error = str(exc)
         degraded.append("llm")
+        # ⚠️ **A razão tem de SAIR daqui, e não saía.**
+        #
+        # Medido a 2026-11-09 na caixa: 12 dos 18 turnos do journal com
+        # `verdict: "stuck"` e `degraded: ["llm"]` — e **nenhum** dizia porquê.
+        # O `Answer.error` guarda a mensagem, mas ele não cabe no `Turn` (o
+        # `turn.schema.json` fecha `degraded` a um enum e o objecto tem
+        # `additionalProperties: false`) e ninguém o lia ⇒ a única pista era
+        # um rótulo. Investigar aquilo custou uma sessão inteira.
+        #
+        # O nível é WARNING porque é isso que ele é: o produto respondeu, mas
+        # respondeu **sem síntese**. `str(exc)` nunca traz a chave — o
+        # `llm.py` levanta `LLMError("o modelo respondeu HTTP 401")`, nunca o
+        # valor da credencial.
+        _LOG.warning(
+            "sintese falhou (%s): %s — a resposta sai sem texto e o veredicto "
+            "sera 'stuck'", type(exc).__name__, exc,
+        )
 
     ms = (time.perf_counter() - started) * 1000
     ok, cited = grounded(text, psg)

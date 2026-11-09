@@ -178,6 +178,23 @@ jobs:
       # de desistir antes do prazo.
       - name: o auto-teste da saúde do contentor
         run: python ci/wait-healthy-selftest.py
+
+      # ⚠️ **O portão que faltava: a credencial do provider.**
+      #
+      # Medido a 2026-11-09 na caixa: **12 dos 18** turnos do journal com
+      # `verdict: "stuck"`, todos com `degraded: ["llm"]`, todos em 20–2890 ms
+      # (recusa imediata, não timeout). O `deploy.sh` exigia o **token do
+      # serviço** e não exigia `deploy/secrets/minimax.env` ⇒ o contentor
+      # sobe, o `/health` devolve 200 (só mede o índice), o Docker diz
+      # `healthy`, o deploy declara `✅ publicado` — e cada pergunta volta
+      # `answer: ""`.
+      #
+      # O teste prova-o contra ficheiros escritos à mão (ausente, vazio,
+      # curto, e as formas que o `llm.py` sabe ler) e **cruza as duas listas
+      # de chaves** — a do shell e a do `athena/llm.py` — para que uma chave
+      # válida para o produto não seja recusada no deploy.
+      - name: o auto-teste da credencial do provider
+        run: python ci/check-credentials-selftest.py
       # O `deploy.sh` e o `preflight.sh` são **bash que corre no host**: a
       # sintaxe é verificada aqui, e não só quando o contentor já está em
       # produção e o `deploy.sh` já falhou a meio.
