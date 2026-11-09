@@ -60,6 +60,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from typing import Any, cast
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 GATE = ROOT / "deploy" / "bot-health.sh"
@@ -244,7 +245,7 @@ def main() -> int:
     # A também passa quando o portão está quebrado pelo motivo B. ⇒ ⇒ o
     # veredicto é o `exit code` **e** a **razão** — e a mutação que troca
     # "TelegramConflictError" por "409 Conflict" só é apanhada assim.
-    casos = [
+    casos: list[dict[str, Any]] = [
         {
             "nome": "healthy e o canal a ouvir",
             "sequencia": ["healthy"], "log": LOG_BOM, "cid": "cid-de-teste",
@@ -333,7 +334,7 @@ def main() -> int:
             "nome": "exigido=0 e nao ha canal (esperado)",
             "sequencia": ["healthy"], "log": LOG_BOM, "cid": "", "prazo": 10, "rc": 0,
             "a_correr": True, "exigido": "0", "servicos": "api\n", "orfaos": "",
-            "ilegivel": False, "motivo": "estado esperado",
+            "ilegivel": False, "motivo": "NÃO declara canal na caixa",
         },
         {
             # ⭐ o compose DECLARA o canal ⇒ ⇒ o `up -d` arrancaria um segundo dono
@@ -369,7 +370,7 @@ def main() -> int:
         with tempfile.TemporaryDirectory() as tmp:
             stub = _fake_docker(
                 pathlib.Path(tmp),
-                caso["sequencia"],
+                cast("list[str]", caso["sequencia"]),
                 caso["log"],
                 caso["cid"],
                 caso["a_correr"],
@@ -381,7 +382,7 @@ def main() -> int:
         ok_rc = rc == caso["rc"]
         # ⚠️ **O motivo também tem de estar no stdout** — senão o caso passa
         # pelo motivo errado (e a mutação escapa).
-        ok_motivo = caso["motivo"] in stdout
+        ok_motivo = cast("str", caso["motivo"]) in stdout
         ok = ok_rc and ok_motivo
         print(
             f"  {'✅' if ok else '❌'} {caso['nome']:<38} exit={rc} (esperado {caso['rc']}) · {dt:.1f}s"
