@@ -58,7 +58,13 @@ GIT_SSH="ssh -o StrictHostKeyChecking=accept-new -o BatchMode=yes -i /run/key"
 # certo (a forma do `docker run` é a que se escreve de memória) e falhava só
 # no sítio onde ninguém o tinha corrido — o host.
 #
-# ⇒ as três invocações de `alpine/git` levam `--entrypoint sh`.
+# ⇒ as três invocações de `alpine/git` levam `--entrypoint sh` **e** o
+# argumento passa a ser `-c` (não `sh -c`): com o entrypoint trocado, o
+# `docker run … sh -c "…"` executaria `sh sh -c "…"` — medido também, e o
+# erro é `sh: can't open 'sh': No such file or directory`.
+#
+# ⇒ as duas invocações de `alpine:latest` (passos 3 e 4) ficam com `sh -c`:
+# essa imagem **não** tem entrypoint.
 
 log "a atualizar o V1 (${VAULT_REPO}@${VAULT_BRANCH})"
 docker run --rm \
@@ -66,20 +72,20 @@ docker run --rm \
   -v "${SSH_KEY}:/run/key:ro" \
   -e GIT_SSH_COMMAND="${GIT_SSH}" \
   --entrypoint sh alpine/git:latest \
-  sh -c "if [ -d /vault/.git ]; then cd /vault && git pull --ff-only origin ${VAULT_BRANCH}; \
+  -c "if [ -d /vault/.git ]; then cd /vault && git pull --ff-only origin ${VAULT_BRANCH}; \
          else cd /vault && git clone --branch ${VAULT_BRANCH} '${VAULT_REPO}' .; fi"
 
 # O commit do vault é a **proveniência** do índice: sem ele não se sabe que
 # corpus foi indexado.
 VAULT_COMMIT="$(docker run --rm --entrypoint sh -v "${VAULT_VOLUME}:/vault:ro" alpine/git:latest \
-  sh -c 'cd /vault && git rev-parse HEAD' | tr -d '\r')"
+  -c 'cd /vault && git rev-parse HEAD' | tr -d '\r')"
 log "V1 no commit ${VAULT_COMMIT}"
 
 # ------------------------------------------------------- 2. o rebuild (se)
 # O delta toca em `.md`? Se não, o índice continua a servir o mesmo corpus e
 # **não se reconstrói** — o rebuild são 120 s e é o custo do job.
 CHANGED="$(docker run --rm --entrypoint sh -v "${VAULT_VOLUME}:/vault:ro" alpine/git:latest \
-  sh -c "cd /vault && git diff --name-only ${VAULT_COMMIT}^ ${VAULT_COMMIT} -- '*.md' | wc -l" \
+  -c "cd /vault && git diff --name-only ${VAULT_COMMIT}^ ${VAULT_COMMIT} -- '*.md' | wc -l" \
   | tr -d '\r')"
 
 if [ "${CHANGED}" = "0" ]; then
