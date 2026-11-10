@@ -34,11 +34,48 @@ VAULT_VOLUME="${VAULT_VOLUME:-athena-vault}"
 #: o `/health` responde 200 e **todas as rotas autenticadas devolvem 401**:
 #: um produto que parece inteiro e não é.
 SERVICE_TOKEN_FILE="${SERVICE_TOKEN_FILE:-deploy/secrets/athena_service_token}"
+#: O serviço do **canal** — o bot do Telegram. ⚠️ É uma **superfície à parte**
+#: da `api`: a `api` serve HTTP, o bot *escuta* o Telegram. Medido 2026-11-09:
+#: o veredicto do deploy media só a `api` e declarava verde com o canal mudo.
+#: ⇒ ⇒ o canal entra no portão, com o seu próprio veredicto.
+CANAL_SERVICE="${CANAL_SERVICE:-bot}"
+#: ⚠️ **Este produto TEM canal na caixa — `exigido=1`.**
+#:
+#: Decisão do dono (2026-11-09): o token do `@athenas8bot` tem dono **na
+#: caixa** ⇒ ⇒ o `bot` **tem** de estar de pé ⇒ ⇒ e a **ausência** dele é
+#: **falha** (o veredicto é mudo por ausência, e ausência não é verde).
+#:
+#: ⇒ ⇒ o **mesmo** portão roda nos dois produtos, com expectativas
+#: **opostas** — o `@HefestoX540bot` tem dono no PC (`exigido=0`, e a ausência
+#: é o estado esperado), e este tem dono na caixa (`exigido=1`, e a ausência é
+#: falha). ⇒ ⇒ **a ausência nunca é um verde mudo**: ou é a ausência esperada
+#: (e diz-se), ou é uma falha (e diz-se).
+CANAL_EXIGIDO="${CANAL_EXIGIDO:-1}"
 
 cd "${DEPLOY_DIR}"
 
 PREV="$(cat .current-tag 2>/dev/null || true)"
 echo "→ tag actual: ${PREV:-<nenhuma>} · nova: ${TAG}"
+
+#: O rollback — **uma função, e não duas cópias**.
+#:
+#: ⚠️ **Porque isto é uma função:** o portão da api e o portão do canal
+#: precisam do **mesmo** rollback, e um rollback copiado diverge — e o segundo
+#: deixa de reverter sem ninguém dar por isso. Um portão que reverte o serviço
+#: anterior mas deixa o canal novo em pé é **pior** do que não reverter.
+reverter() {
+  local anterior
+  anterior="$(cat .previous-tag 2>/dev/null || true)"
+  if [ -n "${anterior}" ]; then
+    echo "→ a reverter para ${anterior}"
+    export ATHENA_TAG="${anterior}"
+    docker compose -f "${COMPOSE}" up -d --remove-orphans || true
+    echo "   revertido; o serviço anterior voltou"
+  else
+    echo "   não há tag anterior para onde reverter (primeiro deploy)"
+  fi
+  docker compose -f "${COMPOSE}" ps || true
+}
 
 # ---------------------------------------------- 0. o portão de runtime
 # A ADR-0040 D-8: a camada de runtime é portada e re-medida no host-alvo
@@ -159,17 +196,7 @@ done
 
 if [ "${HEALTHY}" != "1" ]; then
   echo "⛔ o healthcheck não respondeu em ${WAIT_SECONDS}s — a reverter"
-  # --------------------------------------------------------- 4. o rollback
-  PREV="$(cat .previous-tag 2>/dev/null || true)"
-  if [ -n "${PREV}" ]; then
-    echo "→ a reverter para ${PREV}"
-    export ATHENA_TAG="${PREV}"
-    docker compose -f "${COMPOSE}" up -d --remove-orphans || true
-    echo "→ revertido; o serviço anterior voltou"
-  else
-    echo "→ não há tag anterior para onde reverter (primeiro deploy)"
-  fi
-  docker compose -f "${COMPOSE}" ps || true
+  reverter
   exit 1
 fi
 
@@ -200,20 +227,42 @@ if ! STATUS="$(bash deploy/wait-healthy.sh "${CONTAINER}" "${WAIT_SECONDS}")"; t
   echo "   o último veredicto do healthcheck do Docker:"
   docker inspect --format '{{json .State.Health.Log}}' "${CONTAINER}" 2>/dev/null \
     | tr ',' '\n' | grep -E 'Output|ExitCode' | tail -4 || true
-  # --------------------------------------------------------- 4. o rollback
-  PREV="$(cat .previous-tag 2>/dev/null || true)"
-  if [ -n "${PREV}" ]; then
-    echo "→ a reverter para ${PREV}"
-    export ATHENA_TAG="${PREV}"
-    docker compose -f "${COMPOSE}" up -d --remove-orphans || true
-    echo "→ revertido; o serviço anterior voltou"
-  else
-    echo "→ não há tag anterior para onde reverter (primeiro deploy)"
-  fi
-  docker compose -f "${COMPOSE}" ps || true
+  reverter
   exit 1
 fi
 echo "→ contentor saudável (${STATUS})"
+
+# ------------------------------------------- 3c. a saúde do CANAL (o bot)
+#
+# ⚠️ **Porque o canal entra no portão.** Medido 2026-11-09: o veredicto do CD
+# media **só** a `api` (`curl :27210/health`) ⇒ ⇒ declarava **verde** com o
+# canal **mudo** ⇒ ⇒ e nada na CI dizia nada. Um portão que mede uma superfície
+# julga as outras, e a superfície que falta é a que o dono usa.
+#
+# ⚠️ **E aqui o canal é `exigido=1`** — o token do `@athenas8bot` tem dono
+# **na caixa** (decisão do dono, 2026-11-09) ⇒ ⇒ o `bot` **tem** de estar de
+# pé ⇒ ⇒ e a sua ausência é **falha**, não o estado esperado.
+#
+# ⚠️ **E o portão do canal mede o canal, não o token.** O `bot-health.py` (o
+# healthcheck do contentor) prova o token e a rede — o seu próprio docstring
+# diz que **não** prova que o `getUpdates` acontece ⇒ ⇒ e o modo de falha
+# medido (dois pollers, o mesmo token) **deixa o canal mudo sem diagnóstico**.
+# ⇒ ⇒ o `deploy/bot-health.sh` lê também o **log**.
+#
+# ⚠️ **E o rollback é o mesmo** (a função `reverter`): um portão que reverte a
+# `api` mas deixa o canal novo em pé é **pior** do que não reverter.
+if [ ! -f deploy/bot-health.sh ]; then
+  echo "⛔ falta o portão do canal (deploy/bot-health.sh)"
+  echo "   ⇒ sem ele o deploy não consegue medir o canal ⇒ e ausência de medição"
+  echo "     não é verde. (O ficheiro é versionado; o CD copia o 'deploy/' inteiro.)"
+  exit 1
+fi
+echo "→ a medir o canal (o serviço '${CANAL_SERVICE}', exigido=${CANAL_EXIGIDO})"
+if ! bash deploy/bot-health.sh "${COMPOSE}" "${CANAL_SERVICE}" "${CANAL_EXIGIDO}"; then
+  echo "⛔ o canal não está saudável — a reverter"
+  reverter
+  exit 1
+fi
 
 printf '%s\n' "${TAG}" > .current-tag
 echo "✅ publicado: ${TAG}"
