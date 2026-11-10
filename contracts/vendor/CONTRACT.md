@@ -16,15 +16,33 @@
 > (`athena/pyproject.toml:15`, `hefesto/pyproject.toml:15` — só `fastapi` e `uvicorn`), e o
 > TUI Go **não existe**. ⇒ **esta secção descreve o que o código DEVE fazer** — e a regra
 > do repo vale: *quando o código e a spec discordam, a spec ganha*. ⇒ **o portão que
-> fecha esta secção é o gate de drift** (D-5 do ADR-0040), que ⛔ **ainda não existe**.
+> fecha esta secção é o gate de drift** (D-5 do ADR-0040), que ⛔ **ainda não existia**
+> (⚠️ medido 2026-11-08) ⇒ ✅ **medido 2026-11-09: já existe** —
+> `bridge/scripts/contract-drift-check.py` (o **gate 1.1.0**) ⇒ ver o bloco de
+> re-medição abaixo.
 >
-> ✅ **Re-medido 2026-11-09 — o catch-up começou, e é parcial:** o `/v1/ws` **existe no
-> `hefesto`** (`hefesto/src/hefesto/service.py:125`) e o `websockets` **está declarado**
-> (`hefesto/pyproject.toml:23`) ⇒ ⇒ medido ao vivo (`hefesto/ops/provar-ws.py`): sem bearer
-> ⇒ **401** · com bearer ⇒ **1 frame** `{"type":"hello","payload":{envelope}}` · 2.º cliente
-> do mesmo token ⇒ **409** · token na query string ⇒ **401**. ⇒ ⚠️ **o que continua atrás:**
-> o `/v1/ws` da **Athena**, o **protocolo WS versionado** (`ws-protocol.schema.json` + o gate
-> de drift por hash, D-5) e o **TUI Go**.
+> ✅ **Re-medido 2026-11-09 — o catch-up começou, e é parcial:** o `/v1/ws` **existe nos DOIS
+> produtos** (`hefesto/src/hefesto/service.py:276` · `athena/src/athena/service.py:202`) e o
+> `websockets` **está declarado** (`hefesto/pyproject.toml:23`) ⇒ ⇒ medido ao vivo
+> (`hefesto/ops/provar-ws.py` · `athena/ops/provar-ws.py`): sem bearer ⇒ **401** · com bearer ⇒
+> **1 frame** `{"type":"hello","payload":{envelope}}` · 2.º cliente do mesmo token ⇒ **409** ·
+> token na query string ⇒ **401**. ⇒ ⇒ ⚠️ **o que continua atrás:** o **protocolo WS versionado**
+> (`ws-protocol.schema.json` + o gate de drift por hash, D-5) e o **TUI Go**.
+>
+> ✅ **Re-medido 2026-11-09 (2.ª vez) — o PROTOCOLO WS VERSIONADO EXISTE, e o gate de drift
+> por hash também.** O canónico `ws-protocol.schema.json` está na **raiz do repo** (ao lado
+> do `product.md`) e é um JSON Schema Draft 2020-12 **válido** · está **copiado nos dois
+> produtos** (`athena/contracts/vendor/ws-protocol.schema.json` ·
+> `hefesto/contracts/vendor/ws-protocol.schema.json`) com o **`sha256` declarado** no
+> `contracts/MANIFEST.json` de cada um · ⇒ **medido ao vivo**
+> (`bridge/scripts/provar-protocolo-ws.py`): o hash da cópia é **igual** ao do canónico nos
+> **dois** (`250df9d80e88…`) · o portão de drift **passa** (rc=0, zero achados) contra o
+> canónico no commit declarado · e o **`echo`** (a cópia adulterada) ⇒ **rc=1**, a **nomear**
+> o ficheiro e os **dois hashes** ⇒ ⇒ **o gate de drift por hash EXISTE**
+> (`bridge/scripts/contract-drift-check.py`, o **gate 1.1.0**) ⇒ ⇒ **o que continua atrás:
+> só o TUI Go.**
+> Decisão: [`../adr/ADR-0047-o-protocolo-ws-e-um-artefacto-versionado.md`](../adr/ADR-0047-o-protocolo-ws-e-um-artefacto-versionado.md)
+> (✅ aceite 2026-11-09) · medição: [`REGISTRY.md`](./REGISTRY.md) **F-74**.
 >
 > ⚠️ **Topologia (decisão do dono, 2026-11-04).** Este PC **deixa de ser o host de produto**: passa a ser o **cockpit** — opera, transporta e guarda o substrato. Os produtos (`hefesto/` · `athena/` · `telegram/`) migram **inteiros** para repos cloud-native num servidor **Linux** dedicado (`docs/adr/ADR-0040-produtos-cloud-native-em-repos-proprios.md`, D-1..D-12). **Medido 2026-11-05:** a migração **ainda não aconteceu** — os três produtos continuam aqui, o VPS `167.233.192.242:22` não responde, e 9 das 10 rotas do tailnet dão **502**. Canónico: `docs/DESIGN-SYSTEM.html` §L10.
 >
@@ -35,8 +53,14 @@
 > **método** (C-1..C-6, o envelope, o portão), **não** a topologia: a forma
 > viaja como dependência versionada
 > (`docs/adr/ADR-0040-produtos-cloud-native-em-repos-proprios.md:197`, D-5)
-> ⇒ ⛔ **o gate de drift determinístico entre a cópia e o canónico ainda não
-> existe** (`docs/adr/ADR-0040-produtos-cloud-native-em-repos-proprios.md:365`).
+> ⇒ ✅ **medido 2026-11-09: o gate de drift determinístico entre a cópia e o
+> canónico EXISTE** — `bridge/scripts/contract-drift-check.py` (o **gate 1.1.0**):
+> C1 integridade · C2 proveniência · C3 o canónico avançou · C4 as rotas contra
+> os decoradores · C5 as citações contra os símbolos ⇒ sai **≠ 0** se divergir —
+> o que fecha a lacuna que a D-5 declarava
+> (`docs/adr/ADR-0040-produtos-cloud-native-em-repos-proprios.md:365`) ⇒ ⇒ e
+> já guarda o **protocolo WS versionado**
+> ([`../adr/ADR-0047-o-protocolo-ws-e-um-artefacto-versionado.md`](../adr/ADR-0047-o-protocolo-ws-e-um-artefacto-versionado.md)).
 >
 > Regra do repo que este contrato herda: *a spec descreve o que o código
 > **deve** fazer; quando o código e a spec discordam, a spec ganha.*
@@ -69,7 +93,7 @@
 | Transporte | **No servidor**, o TLS é o **do próprio serviço** — o `tailscale serve` local **deixa de ser o plano de dados dos produtos** (`docs/adr/ADR-0040-produtos-cloud-native-em-repos-proprios.md:162`, D-2). **No cockpit**, o invariante continua: `tailscale serve` com bind `127.0.0.1` — **nunca** `0.0.0.0` |
 | Rota | uma por app: `/athena`, `/hefesto` — **ao lado** das existentes, nunca no lugar |
 | Auth | `Authorization: Bearer <token>`; o token **nunca** no código, nunca no git |
-| Superfície assíncrona | `/v1/ws` **em cada produto**, no **mesmo** app FastAPI/uvicorn — **nenhum** serviço novo; o SSE de `/v1/events` **deixa de ser a via de progresso** ([`../adr/ADR-0044-o-ws-substitui-o-sse-e-o-tui-em-go.md`](../adr/ADR-0044-o-ws-substitui-o-sse-e-o-tui-em-go.md) D-1 · D-2). ⛔ **não implementada** — medido 2026-11-08: **nenhum** dos dois produtos tem rota de WS |
+| Superfície assíncrona | `/v1/ws` **em cada produto**, no **mesmo** app FastAPI/uvicorn — **nenhum** serviço novo; o SSE de `/v1/events` **deixa de ser a via de progresso** ([`../adr/ADR-0044-o-ws-substitui-o-sse-e-o-tui-em-go.md`](../adr/ADR-0044-o-ws-substitui-o-sse-e-o-tui-em-go.md) D-1 · D-2). ⛔ **não implementada** — medido 2026-11-08: **nenhum** dos dois produtos tem rota de WS ⇒ ✅ **medido 2026-11-09: implementada nos DOIS** (`hefesto/src/hefesto/service.py:276` · `athena/src/athena/service.py:202`) |
 | Auth no WS | o **mesmo** bearer, no header `Authorization` do **handshake** — **nunca** na query string; **um token ⇒ uma sessão WS activa** por produto (o 2.º cliente do mesmo token ⇒ **409**) (D-4). ⚠️ o **portão de 30/h do push do bot** é **pré-requisito** do WS, não uma melhoria posterior (D-6) |
 | Prefixo | o servidor MCP do `knowledge` usa `/knowledge/mcp`; a app usa `/athena/<rota>` e o proxy **não** faz strip do prefixo (medido: `--set-path` faz strip) ⇒ o app monta a URL já com o prefixo |
 | Idempotência | instalar a rota é idempotente e **verificada por HTTP**, não por `tailscale serve status` — [`bridge/scripts/site-route.ps1`](../../bridge/scripts/site-route.ps1) (`-Path /athena -Port 27210`) |
@@ -102,7 +126,7 @@ Envelope único, para as duas apps:
 | `/v1/artifacts/{artifact_id}` | GET | ❌ | ✅ | um artefacto |
 | `/v1/diff/{artifact_id}` | GET | ❌ | ✅ | o diff de um artefacto |
 | `/v1/events` | GET (SSE) | ✅ | ❌ | ⚠️ **sai de circulação** — o progresso passa ao `/v1/ws` (ADR-0044 D-1). ⚠️ medido 2026-11-08: **ninguém** consumia esta rota |
-| `/v1/ws` | WS (upgrade) | ⛔ | ✅ | **a** superfície assíncrona: progresso e comando assíncrono (ADR-0044 D-1 · D-2). ⚠️ **no Hefesto existe desde 2026-11-09** — o handshake recusa **401** (bearer ausente/errado, e **nunca** na query string) e **409** (um token ⇒ uma sessão); com bearer ⇒ **1 frame** `{"type":"hello","payload":{envelope}}`. ⚠️ **na Athena continua ⛔** |
+| `/v1/ws` | WS (upgrade) | ✅ | ✅ | **a** superfície assíncrona: progresso e comando assíncrono (ADR-0044 D-1 · D-2). ✅ **existe nos dois desde 2026-11-09** — o handshake recusa **401** (bearer ausente/errado, e **nunca** na query string) e **409** (um token ⇒ uma sessão); com bearer ⇒ **1 frame** `{"type":"hello","payload":{envelope}}`, e o `protocol` é **comum** (`ws.v1`) ⇒ ⇒ o `service` é o que difere ⇒ ✅ **medido 2026-11-09: o frame é validado contra um schema versionado** — o canónico `ws-protocol.schema.json` (JSON Schema Draft 2020-12) vive na **raiz do repo**, está copiado em `athena/contracts/vendor/` e `hefesto/contracts/vendor/`, e o **`sha256`** está declarado no `contracts/MANIFEST.json` de cada produto ⇒ ⇒ **um `type` novo é uma alteração do schema** ⇒ o gate de drift por hash **reprova** até o canónico e a cópia coincidirem (ADR-0047) |
 
 ⚠️ **O envelope é o contrato comum; as rotas NÃO são.** Este documento **dizia** que as
 duas apps implementavam a mesma lista — e a medição de **2026-11-08** mostra que a
@@ -161,7 +185,7 @@ transporte.
 | Onde roda | **no servidor** (long polling) — o produto migra **inteiro** (`docs/adr/ADR-0040-produtos-cloud-native-em-repos-proprios.md:162`, D-2); o celular é o cliente do Telegram, não o host do bot. ⚠️ **medido 2026-11-05:** a migração **não aconteceu** ⇒ a superfície ainda é a do PC, e o token real **não existe** ⇒ o bot não corre em lado nenhum |
 | Egress | **IPv4 forçado** (o v6 do PC não tem rota para o Telegram) |
 | Credencial | **1 por bot**: `code_space/_secrets/telegram-bot-token.env` (Athena) · `code_space/_secrets/hefesto/telegram-bot-token.env` (Hefesto) — ⚠️ são os caminhos **do cockpit**; com o produto no servidor são **outros** ⇒ ⛔ não escritos no repo |
-| Segredo por processo | o `TELEGRAM_SECRETS_DIR` é **por processo** — 2 bots, **2 diretórios**. Os **nomes dos arquivos são fixos** (`config.py:159`): o que muda é o **diretório**, não o arquivo. ⚠️ **o diretório carrega 3 arquivos, não 1**: `telegram-bot-token.env` · `telegram-owner-ids.env` · **`minimax.env`** — o mesmo `TELEGRAM_SECRETS_DIR` é lido por `telegram/src/telegram_channel/llm.py:49-58` ⇒ um diretório por bot **sem** o `minimax.env` copiado deixa o canal **responder sem síntese, em silêncio** (`llm.py:108-113`). Uma env global (usuário ou máquina) faria os dois bots trocarem de token no próximo restart. ✅ **medido em 2026-10-30: a env JÁ é definida por processo** — `hefesto/ops/hefesto.service.py:132` (⚠️ **a linha era `:117` na medição de 2026-10-30** — o ficheiro mudou depois, e a env vive agora em `:132`) e `telegram/ops/telegram_channel.service.py:76` (`TELEGRAM_NAMESPACES` → `athena`), com 5 testes verdes ⇒ os 2 bots **não** caem no mesmo token. ✅ **medido em 2026-10-31: o `minimax.env` já foi copiado** para `_secrets/hefesto/` (prova: com `TELEGRAM_SECRETS_DIR` apontando para lá, `llm.load_credentials()` ⇒ `rc=0`) ⇒ o bot do Hefesto não fica sem síntese |
+| Segredo por processo | o `TELEGRAM_SECRETS_DIR` é **por processo** — 2 bots, **2 diretórios**. Os **nomes dos arquivos são fixos** (`config.py:159`): o que muda é o **diretório**, não o arquivo. ⚠️ **o diretório carrega 3 arquivos, não 1**: `telegram-bot-token.env` · `telegram-owner-ids.env` · **`minimax.env`** — o mesmo `TELEGRAM_SECRETS_DIR` é lido por `telegram/src/telegram_channel/llm.py:49-58` ⇒ um diretório por bot **sem** o `minimax.env` copiado deixa o canal **responder sem síntese, em silêncio** (`llm.py:108-113`). Uma env global (usuário ou máquina) faria os dois bots trocarem de token no próximo restart. ✅ **medido em 2026-10-30: a env JÁ é definida por processo** — `hefesto/ops/hefesto.service.py:326` (⚠️ **a linha era `:117` na medição de 2026-10-30** — o ficheiro mudou depois, e a env vive agora em `:326`) e `telegram/ops/telegram_channel.service.py:76` (`TELEGRAM_NAMESPACES` → `athena`), com 5 testes verdes ⇒ os 2 bots **não** caem no mesmo token. ⇒ ⇒ **a âncora é o símbolo** (`env["TELEGRAM_SECRETS_DIR"]` · `env["TELEGRAM_NAMESPACES"]` · `env["TELEGRAM_VAR_DIR"]`): o portão só vê «a linha existe e não está vazia» ⇒ ⇒ **uma citação para a linha errada ao lado passa verde.** ✅ **medido em 2026-10-31: o `minimax.env` já foi copiado** para `_secrets/hefesto/` (prova: com `TELEGRAM_SECRETS_DIR` apontando para lá, `llm.load_credentials()` ⇒ `rc=0`) ⇒ o bot do Hefesto não fica sem síntese |
 | Estado | o polling escreve num log local; reconexão é do supervisor, não do bot |
 | Writes | `/write` cria **rascunho**; nada entra no vault sem aprovação do dono |
 
@@ -181,9 +205,9 @@ transporte.
 |---|---|
 | Onde | Termux no celular |
 | Canal | **HTTP** para o pedido/resposta e **WSS** para o fluxo assíncrono, com o **mesmo** bearer do serviço (§1) — **não** SSH. ⚠️ **corrigido em 2026-11-08:** esta linha dizia *«**não** SSH, **não** WebSocket»* — a **decisão do dono** (ADR-0044 D-1) **inverteu** a segunda metade. O tailnet continua a ser **via privada** cockpit ⟷ cloud (ADR-0040 D-2) |
-| Cliente | um **binário Go ARM64 estático** (`bubbletea`), um por produto — `athena ask "..."` / `hefesto status` falam o **envelope §3** no WS (ADR-0044 D-3). ⚠️ o cliente `curl`+`jq` **actual** (`tui/`: 248 LOC em 4 ficheiros) **nunca correu no aparelho** (medido 2026-11-08: `~/bin` tem só `go`) ⇒ isto é ***greenfield***, **não** migração |
+| Cliente | um **binário Go ARM64 estático** (`bubbletea`), um por produto — `athena ask "..."` / `hefesto status` falam o **envelope §3** no WS (ADR-0044 D-3). ⚠️ o cliente `curl`+`jq` **actual** (`tui/`: 248 LOC em 4 ficheiros) **nunca correu no aparelho** (medido 2026-11-08: `~/bin` tem só `go`) ⇒ ✅ **medido 2026-11-09: o `tui/` saiu do repo** (`git ls-files tui` ⇒ **0** ficheiros) ⇒ ⇒ o `devbox/phone-tui/` (Python) fica — é o cliente **local do cockpit**, não o cliente do produto ⇒ ⇒ o cliente Go (D-3) continua ***greenfield***, **não** migração |
 | Instalação | `adb push` + `cat \| run-as com.termux sh -c 'cat > …'` — **medido 2026-11-08: 2048/2048 bytes** entregues. ⛔ o base64 **inline** (o caminho actual) **não aguenta** um binário: o tecto do Windows está entre **32 000** (passa) e **32 700** (falha) caracteres ⇒ ⇒ o instalador tem de mudar |
-| Host | **configurável**, nunca embebido — `BASE="${MOBILE_HARNESS_BASE:-…}"` (`tui/bin/athena:17`) ⇒ ⛔ **a porta no servidor segue por decidir** (ADR-0043 Q-5) |
+| Host | **configurável**, nunca embebido — `BASE="${MOBILE_HARNESS_BASE:-…}"` (⚠️ **medido 2026-11-09: a linha `tui/bin/athena:17` que ancorava isto saiu com o `tui/`** — o `tui/` tem **0** ficheiros no repo ⇒ ⇒ a âncora passa a ser a **decisão** (ADR-0044 D-3), a confirmar no binário Go) ⇒ ⛔ **a porta no servidor segue por decidir** (ADR-0043 Q-5) |
 | Por que não SSH | o `ssh` celular→PC é recusado por falta de chave; e depender de SSH traz um daemon de cada lado para um canal que o tailnet já resolve |
 | Fallback | ADB (USB) para **operação**, nunca para consumo |
 
@@ -205,7 +229,10 @@ transporte.
   desinstalado** (task `herdr.collie` **Running**) ⇒ ⛔ o resíduo autorizado
   no PC **não** está decidido (ver o aviso no topo).
 - **Não é a topologia**: o **sujeito** do contrato passa a ser o **servidor**;
-  o que se herda é o **método** (C-1..C-6, o envelope, o portão) — e ⛔ o gate
-  de drift que o garantiria **ainda não existe**
-  (`docs/adr/ADR-0040-produtos-cloud-native-em-repos-proprios.md:365`).
+  o que se herda é o **método** (C-1..C-6, o envelope, o portão) — e ✅ **medido
+  2026-11-09: o gate de drift que o garantiria JÁ EXISTE**
+  (`bridge/scripts/contract-drift-check.py`, o **gate 1.1.0**), e **já guarda o
+  protocolo WS versionado** (o `sha256` do `ws-protocol.schema.json` no
+  `contracts/MANIFEST.json` de cada produto) ⇒ ⇒ a lacuna que a D-5 declarava
+  está fechada (`docs/adr/ADR-0040-produtos-cloud-native-em-repos-proprios.md:365`).
 - Não é o V2 (`inference/`): nenhum modelo roda no celular por causa disto.

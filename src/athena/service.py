@@ -4,8 +4,8 @@ Por que HTTP e nao SSH nem WebSocket (medido 2026-10-26, ver
 `docs/app-foundation/CONTRACT.md`):
 
 - o `ssh` celular -> PC e recusado (`publickey`): o TUI nao teria canal;
-- o gateway OpenClaw esta doente (event loop com p99 de 134 s) e o WS fecha
-  com 1006 por design (sem auth);
+- o gateway OpenClaw (hoje **apagado** do repo e do PC, 2026-11-04/09) estava
+  doente entao (event loop com p99 de 134 s) e o WS fechava com 1006 por design;
 - o HTTPS no tailnet ja funciona: `/knowledge` respondeu **200 em 92 ms** do
   aparelho.
 
@@ -27,7 +27,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi import FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from . import pipeline
@@ -90,6 +90,21 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=401, detail="bearer ausente")
         if not secrets.compare_digest(authorization[7:].strip(), token):
             raise HTTPException(status_code=401, detail="bearer invalido")
+
+    #: as sessoes WS activas: token -> sessao (D-4: **um token, uma sessao**).
+    #: Vive no `create_app()` (nao no modulo) ⇒ cada app comeca limpo.
+    sessoes: dict[str, int] = {}
+
+    async def _nega(websocket: WebSocket, status: int, erro: str) -> None:
+        """Recusa o **handshake** com o status HTTP verdadeiro (401 / 409).
+
+        A via do Starlette 1.6 e a `send_denial_response`: responde **antes**
+        do upgrade ⇒ o cliente ve `HTTP 401` (e o `websocat` ve "HTTP 401").
+        Um `close()` daria 403 e perderia o sentido do codigo.
+        """
+        await websocket.send_denial_response(
+            JSONResponse(_envelope(False, error=erro), status_code=status)
+        )
 
     @app.get("/health")
     def health() -> JSONResponse:
@@ -183,5 +198,54 @@ def create_app() -> FastAPI:
                 time.sleep(15)
 
         return StreamingResponse(_gen(), media_type="text/event-stream")
+
+    @app.websocket("/v1/ws")
+    async def ws(websocket: WebSocket) -> None:
+        """A sessao WS da Athena — **dia zero**: o handshake, **1 frame** e o
+        fecho limpo (ADR-0044 D-1 · D-4).
+
+        O frame e `{type, payload}` (o `CONTRACT.md` C2) e o payload e o
+        **envelope** canonico ⇒ o WS **transporta** o envelope, nunca o
+        redefine. E o `protocol` e **o mesmo** que o do Hefesto (`ws.v1`): o
+        que difere entre os dois produtos e o `service`, nao o protocolo.
+
+        ⚠️ O `/v1/events` (SSE) **fica**: sai de circulacao (ADR-0044 D-1),
+        mas o endpoint vive (compatibilidade).
+        """
+        auth = websocket.headers.get("authorization")
+        if not auth or not auth.startswith("Bearer "):
+            await _nega(websocket, 401, "bearer ausente")
+            return
+        if not secrets.compare_digest(auth[7:].strip(), token):
+            await _nega(websocket, 401, "bearer invalido")
+            return
+        # D-4: um token => uma sessao WS activa. O 2.º cliente do mesmo token
+        # e recusado (409) em vez de esperar: o canal e de um so.
+        if token in sessoes:
+            await _nega(websocket, 409, "ja existe uma sessao WS para este token")
+            return
+        sessoes[token] = id(websocket)
+        try:
+            await websocket.accept()
+            await websocket.send_json({
+                "type": "hello",
+                "payload": _envelope(True, data={
+                    "service": "athena",
+                    "protocol": "ws.v1",
+                    "uptime_s": round(time.time() - STARTED_AT, 1),
+                }),
+            })
+            # O dia zero: o cliente fala e o servidor fecha limpo. O stream de
+            # eventos e a Fase 1 — aqui o quadro e **um** frame e o fecho.
+            while True:
+                msg = await websocket.receive()
+                if msg["type"] == "websocket.disconnect":
+                    break
+                await websocket.close(code=1000)
+                break
+        except WebSocketDisconnect:
+            pass
+        finally:
+            sessoes.pop(token, None)
 
     return app
