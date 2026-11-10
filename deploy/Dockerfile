@@ -78,6 +78,22 @@ COPY README.md /app/README.md
 COPY ci/check-dense-arm.py /app/ci/check-dense-arm.py
 COPY ci/dense-arm.json /app/ci/dense-arm.json
 
+# ⚠️ **A sonda do fornecedor entra na imagem pelo mesmo motivo.** O portão
+# acima mede o **índice** e o `deploy/check-credentials.sh` mede se a chave
+# **está lá** ⇒ ⇒ **ninguém perguntava ao fornecedor se ele responde** — e a
+# resposta (medida a 2026-11-10) era `HTTP 200` com
+# `base_resp.status_code=1002`: a cota de embeddings a zero. ⇒ ⇒ a sonda é a
+# perna que falta: ela diz a **causa** (`cota`, `credencial`, `saldo`, …) e
+# **de quem é a acção**.
+#
+# ⇒ ⇒ **é na caixa que ela corre**: é lá que há a credencial
+# (`ATHENA_SECRETS_DIR=/run/secrets`) e há rede. Na CI só corre o
+# **auto-teste** (a decisão é uma função pura ⇒ sem rede, sem chave e sem
+# dependências instaladas).
+#
+#   docker exec athena-api-1 python3 /app/ci/check-embed-provider.py --json
+COPY ci/check-embed-provider.py /app/ci/check-embed-provider.py
+
 # ⚠️ O `pyproject.toml` tem de estar **também** em `/app`: o `pip install .`
 # ⚠️ abaixo corre no workdir ⇒ ⇒ sem ele aqui, o build morre com
 # ⚠️ `Directory '.' is not installable. Neither 'setup.py' nor
