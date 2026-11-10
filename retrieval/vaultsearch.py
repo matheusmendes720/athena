@@ -617,16 +617,30 @@ def bm25_arm(con, q: str, limit=50, weights=(5.0, 1.0)):
 
 def vector_arm(conn, qvec, limit=50):
     """Dense arm. Usual shape: usearch/hnswlib ANN, or sqlite-vec linear scan.
-    Returns {chunk_id: (rank, distance)}."""
+    Returns {chunk_id: (rank, distance)}.
+
+    ⚠️ **O `qvec` tem de ser serializado.** O `vec0` compara contra um blob
+    float32; passar uma lista Python levanta `sqlite3.ProgrammingError` e o
+    `except` abaixo devolvia `{}` em silencio ⇒ o braco denso nunca contribuia,
+    mesmo com a tabela cheia. Medido a 2026-11-09: `vec_chunk` com 16.449
+    vectores e `vector_hits=0`, `vector_ms=0,08` (demasiado rapido para um KNN
+    real). Aceita lista OU bytes, para nao obrigar o chamador a saber disto.
+    """
     try:
         import sqlite_vec
+
         con = conn
         con.enable_load_extension(True)
         sqlite_vec.load(con)
         con.enable_load_extension(False)
+
+        payload = qvec
+        if not isinstance(qvec, (bytes, bytearray, memoryview)):
+            payload = sqlite_vec.serialize_float32(list(qvec))
+
         rows = con.execute(
             "SELECT chunk_id, distance FROM vec_chunk WHERE embedding MATCH ? AND k=?",
-            (qvec, limit)).fetchall()
+            (payload, limit)).fetchall()
         return {cid: (r, d) for r, (cid, d) in enumerate(rows, 1)}
     except Exception:
         return {}

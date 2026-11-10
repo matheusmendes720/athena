@@ -43,6 +43,15 @@ BASE_NAMES = ("ANTHROPIC_BASE_URL", "MINIMAX_API_HOST")
 DEFAULT_MODEL = "MiniMax-M2.7-highspeed"
 DEFAULT_BASE = "https://api.minimax.io/anthropic"
 
+#: O **provider de embeddings** (decisao do dono, 2026-11-10): a nuvem da
+#: MiniMax, `embo-01`, 1536 dimensoes — o mesmo que o `EMBED_MODEL`/`EMBED_DIM`
+#: declarados no ficheiro de credenciais. ⚠️ **O endpoint NAO e' o do chat** e
+#: **NAO e' OpenAI-compatible**: o corpo e' `{"model", "texts", "type"}` e a
+#: resposta traz `vectors` (nao `data`).
+EMBED_MODEL = "embo-01"
+EMBED_DIM = 1536
+DEFAULT_EMBED_BASE = "https://api.minimax.io/v1/embeddings"
+
 
 class LLMError(RuntimeError):
     """O modelo nao respondeu (ou nao havia credencial)."""
@@ -55,6 +64,16 @@ class LLMResult:
     ms: float
     input_tokens: int = 0
     output_tokens: int = 0
+
+
+@dataclass(frozen=True)
+class EmbedResult:
+    """Os vectores de um lote de textos."""
+
+    vectors: list[list[float]]
+    model: str
+    dim: int
+    ms: float
 
 
 def _secrets_file() -> Path:
@@ -189,4 +208,87 @@ def chat(prompt: str, system: str | None = None, model: str = DEFAULT_MODEL,
         ms=ms,
         input_tokens=int(usage.get("input_tokens", 0) or 0),
         output_tokens=int(usage.get("output_tokens", 0) or 0),
+    )
+
+
+def load_embed_credentials() -> tuple[str, str]:
+    """(api_key, url de embeddings). O endpoint e' **outro** que o do chat."""
+    key, _ = load_credentials()
+    file_secrets = _read_secrets()
+    base = ""
+    value = _clean(os.environ.get("EMBED_BASE_URL") or "")
+    if not value.startswith("http"):
+        value = _clean(file_secrets.get("EMBED_BASE_URL") or "")
+    if value:
+        base = value
+    return key, base or DEFAULT_EMBED_BASE
+
+
+def embed(texts: list[str], kind: str = "db", model: str = EMBED_MODEL,
+          timeout: float = 120.0) -> EmbedResult:
+    """Os vectores de um lote de textos — o `embo-01` da MiniMax (1536 dims).
+
+    ⚠️ **O endpoint NAO e' OpenAI-compatible**: o corpo e'
+    `{"model", "texts", "type"}` e a resposta traz `vectors` (nao `data`).
+    ⚠️ **A MiniMax responde HTTP 200 mesmo quando falha** — o erro vem em
+    `base_resp.status_code` (`1002` = rate limit, `1004` = login, `2013` =
+    parametros invalidos) ⇒ ⇒ um cliente que so olhe para o HTTP trata o erro
+    como sucesso e depois falha em "sem vectores".
+    ⚠️ **`kind` distingue indexacao (`db`) de consulta (`query`)**: a MiniMax
+    usa espacos vectoriais **diferentes** para os dois ⇒ ⇒ trocar os dois
+    piora o recall em vez de o melhorar.
+
+    Levanta `LLMError` se der errado — quem chama degrada, nunca quebra.
+    """
+    if not texts:
+        return EmbedResult(vectors=[], model=model, dim=EMBED_DIM, ms=0.0)
+    key, base = load_embed_credentials()
+    headers = {
+        "Authorization": f"Bearer {key}",
+        "content-type": "application/json",
+    }
+    body: dict[str, Any] = {"model": model, "texts": texts, "type": kind}
+
+    started = time.perf_counter()
+    try:
+        response = httpx.post(base, headers=headers, json=body, timeout=timeout)
+    except httpx.HTTPError as exc:
+        raise LLMError(f"embeddings: rede {type(exc).__name__}") from exc
+    ms = (time.perf_counter() - started) * 1000
+
+    if response.status_code != 200:
+        raise LLMError(f"embeddings: HTTP {response.status_code} ({response.text[:120]})")
+    try:
+        data = response.json()
+    except ValueError as exc:
+        raise LLMError("embeddings: resposta do modelo nao era JSON") from exc
+
+    # ⚠️ O erro vem DENTRO de um 200 — sem esta checagem, o chamador recebe
+    # "sem vectores" e perde o motivo real.
+    base_resp = data.get("base_resp") or {}
+    code = base_resp.get("status_code")
+    if code not in (None, 0):
+        message = str(base_resp.get("status_msg") or "")
+        hint = " (rate limit: tentar mais tarde)" if code == 1002 else ""
+        raise LLMError(f"embeddings: base_resp {code}{hint} {message[:120]}")
+
+    rows = data.get("vectors") or data.get("data") or []
+    vectors: list[list[float]] = []
+    for row in rows:
+        raw = row.get("embedding") if isinstance(row, dict) else row
+        if raw is None:
+            continue
+        vectors.append([float(x) for x in raw])
+    if not vectors:
+        raise LLMError(f"embeddings: resposta sem vectores ({str(data)[:120]})")
+    dim = len(vectors[0])
+    if any(len(v) != dim for v in vectors):
+        raise LLMError("embeddings: vectores com dimensoes diferentes")
+    if dim != EMBED_DIM:
+        raise LLMError(f"embeddings: dim {dim} (o indice espera {EMBED_DIM})")
+    return EmbedResult(
+        vectors=vectors,
+        model=str(data.get("model") or model),
+        dim=dim,
+        ms=ms,
     )

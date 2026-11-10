@@ -21,6 +21,7 @@ from typing import Any, Sequence
 
 from athena.core import paths
 from athena import feedback
+from athena import llm
 
 #: o motor ja carregado (import por caminho: `retrieval/` nao e pacote)
 _ENGINE = None
@@ -80,6 +81,32 @@ def _feedback_features() -> dict:
         return feedback.features()
     except Exception:
         return {}
+
+
+def _query_vector(query: str) -> list[float] | None:
+    """O `qvec` da **consulta** — o que faz o braço denso existir de facto.
+
+    ⚠️ **O provider é a NUVEM** (MiniMax `embo-01`, 1536 dims — decisão do dono,
+    2026-11-10): não há modelo local ⇒ ⇒ o vector da consulta vem da **mesma
+    API** que indexou o corpus, e com **`type="query"`** (o `type="db"` é o do
+    índice) ⇒ ⇒ trocar os dois piora o recall em vez de o melhorar.
+    ⚠️ O `search()` era chamado **sem** `qvec` ⇒ ⇒ o `vector_arm` nunca corria
+    ⇒ ⇒ o produto reportava `bracos: bm25, graph` e `degraded: ["dense"]`.
+    ⚠️ **Qualquer falha devolve None: o braço degrada, nunca quebra.**
+    `ATHENA_DENSE_QUERY=0` desliga-o (a suite usa isso: não quer uma chamada
+    à rede em cada teste de lógica).
+    """
+    if (os.environ.get("ATHENA_DENSE_QUERY") or "").strip().lower() in {
+        "0", "off", "false", "no",
+    }:
+        return None
+    try:
+        result = llm.embed([query], kind="query")
+    except Exception:
+        return None
+    if not result.vectors:
+        return None
+    return result.vectors[0]
 
 
 def _expand_search(con, engine, terms: str) -> list[dict]:
@@ -190,7 +217,7 @@ def retrieve(query: str, plan, index_path: Path | None = None) -> Result:
 
     con = sqlite3.connect(f"file:{index.as_posix()}?mode=ro", uri=True)
     try:
-        raw, stats = engine.search(con, query, k=k)
+        raw, stats = engine.search(con, query, qvec=_query_vector(query), k=k)
         expand_raw = _expand_search(con, engine, expand_terms)
         # a secao resolvida de cada chunk — antes de fechar a ligacao
         secoes = _resolve_sections(con, list(raw) + list(expand_raw))
