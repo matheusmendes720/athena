@@ -35,6 +35,8 @@ import pathlib
 import sqlite3
 import sys
 import time
+from datetime import datetime, timezone
+from urllib.parse import urlparse
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
 
@@ -59,6 +61,40 @@ def _normaliza(vec: list[float]) -> list[float]:
     if norma <= 0:
         return vec
     return [x / norma for x in vec]
+
+
+def _assinatura(con: sqlite3.Connection, modelo: str, dim: int, tipo: str) -> None:
+    """Grava **quem** embebeu o índice, na tabela `meta`.
+
+    ⚠️ **Porque isto importa.** A tabela `meta` do índice implantado estava
+    **vazia** (medido a 2026-11-10 em `athena-api-1`) ⇒ ⇒ o índice **não
+    sabia** com que modelo — e com que dimensão — tinha sido feito ⇒ ⇒ dois
+    índices embebidos com modelos diferentes eram **indistinguíveis**, e a
+    única pista que sobrava era o DDL (`FLOAT[1536]`).
+
+    ⇒ ⇒ o job grava a assinatura. ⇒ ⇒ e a **troca de provider** passa a ser
+    um facto legível no índice, e não uma hipótese.
+
+    ⚠️ **A assinatura não pode depender de haver credencial**: o job corre
+    numa caixa com a chave, mas o mesmo código corre na CI (nos testes), onde
+    não há chave nenhuma ⇒ ⇒ o host cai para o endpoint por omissão.
+    """
+    try:
+        _chave, url = llm.load_embed_credentials()
+    except llm.LLMError:
+        url = llm.DEFAULT_EMBED_BASE
+    host = urlparse(url).hostname or "desconhecido"
+    con.executemany(
+        "INSERT OR REPLACE INTO meta(key, value) VALUES(?,?)",
+        [
+            ("embed_provider", host),
+            ("embed_model", modelo),
+            ("embed_dim", str(dim)),
+            ("embed_type", tipo),
+            ("embed_at", datetime.now(timezone.utc).isoformat(timespec="seconds")),
+        ],
+    )
+    con.commit()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -105,6 +141,8 @@ def main(argv: list[str] | None = None) -> int:
         truncados = 0
         inicio = time.perf_counter()
         feitos = 0
+        modelo = ""
+        dim = 0
         for i in range(0, len(por_fazer), args.lote):
             bloco = por_fazer[i : i + args.lote]
             textos = []
@@ -118,6 +156,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  ⛔ {exc}")
                 print(f"  ⇒ {feitos} vectores gravados; o job pode ser retomado (o que ja esta esta gravado)")
                 return 3
+            modelo, dim = resultado.model, resultado.dim
             vecs = [_normaliza(v) for v in resultado.vectors]
             con.executemany(
                 "INSERT OR REPLACE INTO vec_chunk(chunk_id, embedding) VALUES(?,?)",
@@ -134,6 +173,12 @@ def main(argv: list[str] | None = None) -> int:
                     f"  {feitos}/{len(por_fazer)} · {feitos / max(decorrido, 1):.1f} chunks/s",
                     flush=True,
                 )
+
+        #: ⚠️ **A assinatura só é gravada se o job embebeu alguma coisa.** Com o
+        #: índice já completo, a assinatura que lá está é a verdadeira — e
+        #: reescrevê-la com o modelo de hoje seria mentir sobre o índice.
+        if feitos:
+            _assinatura(con, modelo, dim, "db")
 
         total = con.execute("SELECT COUNT(*) FROM vec_chunk").fetchone()[0]
         decorrido = time.perf_counter() - inicio

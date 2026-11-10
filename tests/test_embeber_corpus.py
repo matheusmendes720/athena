@@ -74,6 +74,7 @@ def _indice(tmp_path: pathlib.Path, chunks: int = 5) -> pathlib.Path:
         sqlite_vec.load(con)
         con.enable_load_extension(False)
         con.execute("CREATE TABLE chunks (id INTEGER PRIMARY KEY, embed_text TEXT)")
+        con.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
         con.executemany(
             "INSERT INTO chunks(id, embed_text) VALUES (?,?)",
             [(i, f"o texto do chunk {i}") for i in range(1, chunks + 1)],
@@ -231,3 +232,67 @@ def test_o_job_avisa_quando_o_indice_nao_existe(tmp_path: pathlib.Path) -> None:
     job = _carregar_job()
     with pytest.raises(SystemExit):
         job.main(["--indice", str(tmp_path / "nao-existe.sqlite")])
+
+
+def test_o_job_assina_o_indice(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """⚠️ **A assinatura**: o índice tem de dizer **quem** o embebeu.
+
+    ⇒ a tabela `meta` do índice implantado estava **vazia** ⇒ ⇒ o índice não
+    sabia com que modelo (e com que dimensão) tinha sido feito ⇒ ⇒ um índice
+    embebido com `bge-m3` (1024) e outro com `embo-01` (1536) eram
+    indistinguíveis.
+    """
+    job = _carregar_job()
+    db = _indice(tmp_path, chunks=2)
+    falso = _FornecedorFalso()
+    monkeypatch.setattr(job.llm, "embed", falso.embed)
+
+    assert job.main(["--indice", str(db)]) == 0
+
+    con = sqlite3.connect(str(db))
+    try:
+        meta = dict(con.execute("SELECT key, value FROM meta"))
+    finally:
+        con.close()
+    assert meta.get("embed_model") == "embo-01-falso", f"a assinatura não diz o modelo: {meta}"
+    assert meta.get("embed_dim") == "1536", f"a assinatura não diz a dimensão: {meta}"
+    assert meta.get("embed_type") == "db", f"a assinatura não diz o tipo: {meta}"
+    assert meta.get("embed_at"), f"a assinatura não tem data: {meta}"
+    assert meta.get("embed_provider"), f"a assinatura não diz o fornecedor: {meta}"
+
+
+def test_o_job_nao_assina_quando_nao_embebeu_nada(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """⚠️ **Um índice já completo não é re-assinado** — senão a assinatura mente.
+
+    ⇒ o job não escreve nada no `meta` quando não embebe nada.
+    """
+    job = _carregar_job()
+    db = _indice(tmp_path, chunks=2)
+
+    con = sqlite3.connect(str(db))
+    try:
+        con.enable_load_extension(True)
+        sqlite_vec.load(con)
+        con.enable_load_extension(False)
+        for cid in (1, 2):
+            vetor = [0.01 * (i + 1) for i in range(1536)]
+            con.execute(
+                "INSERT OR REPLACE INTO vec_chunk(chunk_id, embedding) VALUES(?,?)",
+                (cid, sqlite_vec.serialize_float32(vetor)),
+            )
+        con.commit()
+    finally:
+        con.close()
+
+    falso = _FornecedorFalso()
+    monkeypatch.setattr(job.llm, "embed", falso.embed)
+    assert job.main(["--indice", str(db)]) == 0
+
+    con = sqlite3.connect(str(db))
+    try:
+        meta = dict(con.execute("SELECT key, value FROM meta"))
+    finally:
+        con.close()
+    assert meta == {}, f"o job re-assinou um índice que não embebeu: {meta}"
