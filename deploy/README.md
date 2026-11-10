@@ -21,9 +21,9 @@
 | | Estado | Porquê |
 |---|---|---|
 | `api` (`:27210`) | ✅ corre | a superfície HTTP existe e está medida |
-| `bot` (Telegram) | ⛔ **não** entra | `athena serve` ainda levanta `NotImplementedError` (SPEC-07) ⇒ um contentor `bot` seria um contentor em crash-loop |
-| MCP do vault | ⛔ **não** entra | o caminho de dados **não** o usa (o motor lê o SQLite directamente) ⇒ 3 contentores, não 4. O `knowledge/` fica no **cockpit** |
-| `/v1/ws` | ⚠️ declarado, **por escrever** | `websockets` está declarado (ADR-0044 C-1) e o FastAPI já é WS-capable — mas o endpoint **ainda não existe** |
+| `bot` (Telegram) | ✅ **corre** | `python -m telegram_channel bot` — é o **transporte** que chama o produto (`TELEGRAM_NAMESPACES=athena`), e o `telegram_channel` entra por **montagem** (`/opt/telegram/src`), não pelo build ⇒ ⇒ o produto **não** depende do transporte no build (a direcção é o transporte chamar o produto). Medido 2026-11-10 na caixa: `athena-bot-1` **healthy**, `Run polling for bot @athenas8bot`, **0** `TelegramConflictError` — e o CD **mede-o**: o portão do canal (`deploy/bot-health.sh`, modo `exigido=1`) espera pelo polling **antes** de o deploy ser verde |
+| MCP do vault | ⛔ **não** entra | o caminho de dados **não** o usa (o motor lê o SQLite directamente) ⇒ **2** contentores (`api` + `bot`), não 3 — medido no `compose config --services` de 2026-11-10. O `knowledge/` fica no **cockpit** |
+| `/v1/ws` | ✅ **existe e está medido** | medido 2026-11-10 **na imagem implantada** (`athena-api-1`): sem bearer ⇒ **401**; com bearer ⇒ **1 frame** `hello` (`payload.data.protocol = ws.v1`, `service = athena`); um **2.º cliente com o mesmo token** ⇒ **409** (um token, uma sessão); o token na **query string** ⇒ **401** (o bearer vai no *header*, nunca na URL). E pela rota pública (`wss://…/athena/v1/ws`) o *upgrade* **passa** — o 401 do servidor chega intacto |
 
 ## Os dois volumes
 
