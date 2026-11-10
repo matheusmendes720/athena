@@ -234,6 +234,37 @@ def test_o_job_avisa_quando_o_indice_nao_existe(tmp_path: pathlib.Path) -> None:
         job.main(["--indice", str(tmp_path / "nao-existe.sqlite")])
 
 
+def test_o_job_recusa_um_indice_de_outro_modelo(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """⚠️ **O guard de mistura** — o mesmo que o job local do substrato tem.
+
+    ⇒ um indice assinado com outro modelo faz o job **recusar** (rc=3) ⇒ ⇒
+    porque o `INSERT OR REPLACE` aceita qualquer vector da dimensao certa, a
+    mistura de dois modelos seria **silenciosa**.
+    """
+    job = _carregar_job()
+    db = _indice(tmp_path, chunks=2)
+
+    con = sqlite3.connect(str(db))
+    try:
+        con.execute(
+            "INSERT OR REPLACE INTO meta(key, value) VALUES('embed_model', 'outro/modelo-999')"
+        )
+        con.commit()
+    finally:
+        con.close()
+
+    falso = _FornecedorFalso()
+    monkeypatch.setattr(job.llm, "embed", falso.embed)
+    rc = job.main(["--indice", str(db)])
+    assert rc == 3, f"um indice de outro modelo devolveu rc={rc} (esperado 3)"
+    assert "outro/modelo-999" in capsys.readouterr().out, "a recusa nao diz que modelo o indice tem"
+    assert len(_vecores(db)) == 0, "o job escreveu vectores num indice de outro modelo"
+
+
 def test_o_job_assina_o_indice(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """⚠️ **A assinatura**: o índice tem de dizer **quem** o embebeu.
 

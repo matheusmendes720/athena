@@ -135,6 +135,22 @@ def main(argv: list[str] | None = None) -> int:
             int(cid)
             for (cid,) in con.execute("SELECT chunk_id FROM vec_chunk")
         }
+
+        #: ⚠️ **O guard de mistura** (o mesmo que o job local do substrato
+        #: tem): se o indice ja estiver assinado com **outro** modelo, o job
+        #: **recusa** ⇒ ⇒ porque o `INSERT OR REPLACE` aceita qualquer vector
+        #: da dimensao certa, a mistura de dois modelos seria **silenciosa** e
+        #: o indice **indecifravel**.
+        try:
+            assinatura = {k: v for k, v in con.execute("SELECT key, value FROM meta")}
+        except sqlite3.Error:
+            assinatura = {}
+        modelo_do_indice = assinatura.get("embed_model", "")
+        if modelo_do_indice and modelo_do_indice != llm.EMBED_MODEL:
+            print(f"  ⛔ o indice foi embebido por {modelo_do_indice!r} e este job usa {llm.EMBED_MODEL!r}")
+            print("     dois modelos no mesmo indice sao indecifraveis — apaga o indice, ou usa o mesmo modelo")
+            return 3
+
         por_fazer = [(cid, t) for cid, t in linhas if cid not in ja_feitos]
         print(f"  chunks: {len(linhas)} · ja embebidos: {len(ja_feitos)} · a fazer: {len(por_fazer)}")
 
