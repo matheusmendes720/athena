@@ -1,8 +1,9 @@
 {
   "schema": 1,
   "estado": "desligado",
-  "motivo": "O indice implantado na caixa nao tem vectores: medido a 2026-11-09 em athena-api-1 (imagem sha-640bcd718af9) => vec_chunk = 0 vectores contra 13.109 chunks. A extensao vec0 carrega (v0.1.9) e a dimensao bate (motor 1536 = indice FLOAT[1536]) => a unica coisa que falta sao os vectores, e eles dependem de um embedder na caixa (a decisao do dono: bge-m3 local, quantizado).",
-  "medido_em": "2026-11-09",
+  "motivo": "O indice implantado na caixa nao tem vectores. Medido a 2026-11-10 em athena-api-1 (imagem sha-7995774c4e41): vec_chunk = 0 vectores contra 13.109 chunks; a extensao vec0 carrega (v0.1.9) e a dimensao bate (motor 1536 = indice FLOAT[1536]) => a unica coisa que falta sao os vectores. A CAUSA tambem esta medida: o fornecedor responde HTTP 200 com base_resp.status_code=1002 (cota de embeddings a zero) — e' o que mede ci/check-embed-provider.py. A decisao do dono (2026-11-10) e' a NUVEM: embo-01, 1536 dimensoes, sem motor local.",
+  "motivo_anterior": "2026-11-09 (imagem sha-640bcd718af9): o indice implantado na caixa nao tem vectores => vec_chunk = 0 vectores contra 13.109 chunks. A extensao vec0 carrega (v0.1.9) e a dimensao bate (motor 1536 = indice FLOAT[1536]) => a unica coisa que falta sao os vectores, e eles dependem de um embedder na caixa (a decisao do dono: bge-m3 local, quantizado). ⛔ ESTE MOTIVO FOI SUBSTITUIDO a 2026-11-10: a decisao do dono passou a ser a nuvem (embo-01) e a causa ficou medida (a cota, nao a RAM). O texto fica aqui porque um documento datado nao se reescreve: apaga-se, nao se apaga a data.",
+  "medido_em": "2026-11-10",
   "medido": {
     "extensao_versao": "v0.1.9",
     "dimensao_motor": 1536,
@@ -11,8 +12,9 @@
   },
   "nota": "O numero de CHUNKS nao esta declarado: ele muda com o corpus e nao diz nada sobre o braco denso. Quando o indice passar a ter vectores, o portao reprova e manda declarar o estado novo (rc=1) - a declaracao nunca mente em silencio. Para LIGAR o braco, ponha estado=ligado e o portao passa a EXIGIR: a extensao carrega, o indice tem vectores, e a dimensao do motor bate com a do indice.",
   "requisitos_para_ligar": [
-    "o embedder na caixa (a decisao do dono: bge-m3 local, quantizado) - a RAM medida e 2,1 GiB disponiveis",
-    "o indice reconstruido com os vectores na dimensao do embedder (FLOAT[N] tem de bater com o EMBED_DIM do motor)",
-    "o motor com o qvec a ser enviado (o qvec entrou no retrieve.py do substrato; o repo de produto ainda tem o motor antigo)"
+    "a cota de embeddings da conta aberta — o fornecedor tem de responder a ci/check-embed-provider.py (medido a 2026-11-10: 1002 = cota a zero) — accao da CONTA",
+    "o corpus embebido em type=db pelo job retrieval/embeber-corpus.py — o encadeamento (lotes, float32, gravacao, retomada, paragem no 1002) ja esta provado SEM a nuvem em tests/test_embeber_corpus.py",
+    "o indice com os vectores e a dimensao a bater (FLOAT[1536] = EMBED_DIM do motor) — o DDL ja esta certo, falta o conteudo",
+    "o qvec a ser enviado na consulta — o braco denso so corre se qvec nao for None"
   ]
 }

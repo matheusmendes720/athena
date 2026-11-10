@@ -154,6 +154,20 @@ jobs:
       - name: o auto-teste do portão do braço denso
         run: python ci/check-dense-arm-selftest.py
 
+      # ⚠️ **A perna que faltava (2026-11-10).** O portão acima mede o
+      # **índice**; o `deploy/check-credentials.sh` mede se a chave **está lá**.
+      # ⇒ ⇒ **ninguém perguntava ao fornecedor se ele responde** — e a
+      # resposta (medida a 2026-11-10) era `HTTP 200` com
+      # `base_resp.status_code=1002`: a cota de embeddings a zero. Quatro
+      # causas, um sintoma, e a legibilidade do modo de falha era o que
+      # faltava.
+      #
+      # ⇒ aqui só corre o **auto-teste** (a decisão é uma função pura ⇒ sem
+      # rede e sem chave). A sonda viva corre **na caixa**, onde há a
+      # credencial e há rede: `python ci/check-embed-provider.py`.
+      - name: o auto-teste da sonda do fornecedor
+        run: python ci/check-embed-provider-selftest.py
+
   compose:
     name: O compose é válido
     runs-on: ubuntu-latest

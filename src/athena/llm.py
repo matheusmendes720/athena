@@ -57,6 +57,36 @@ class LLMError(RuntimeError):
     """O modelo nao respondeu (ou nao havia credencial)."""
 
 
+class EmbedError(LLMError):
+    """O fornecedor de embeddings nao respondeu — com a **causa** nomeada.
+
+    ⚠️ **Porque isto e' uma classe e nao uma string.** A MiniMax responde
+    **HTTP 200 mesmo quando falha**: o erro vem no `base_resp.status_code`.
+    ⇒ ⇒ sem um erro estruturado, *"a cota esta a zero"*, *"a chave esta errada"*
+    e *"o saldo acabou"* chegam ao leitor como o mesmo HTTP 200 e cada um
+    adivinha o resto. ⇒ o `causa` e' o **vocabulario do produto** e o `code` e'
+    o numero que o fornecedor devolveu.
+    """
+
+    def __init__(self, message: str, *, code: int | None = None, cause: str = "desconhecido") -> None:
+        super().__init__(message)
+        self.code = code
+        self.cause = cause
+
+
+#: O `status_code` do `base_resp` => a **causa**. ⚠️ **Documentado pela MiniMax**
+#: (`1002` = rate limit) e medido nesta conta (2026-11-10: `1002` com a chave
+#: valida e a LLM a funcionar ⇒ e' a cota, nao a chave).
+CAUSAS_EMBED: dict[int, str] = {
+    1002: "cota",  # rate limit (RPM) — a cota esta a zero ou esgotada
+    1004: "credencial",  # login falhado
+    1008: "saldo",  # saldo insuficiente
+    2013: "parametros",  # parametros invalidos
+    2049: "credencial",  # API key invalida
+    2056: "uso",  # limite de uso esgotado
+}
+
+
 @dataclass(frozen=True)
 class LLMResult:
     text: str
@@ -253,15 +283,20 @@ def embed(texts: list[str], kind: str = "db", model: str = EMBED_MODEL,
     try:
         response = httpx.post(base, headers=headers, json=body, timeout=timeout)
     except httpx.HTTPError as exc:
-        raise LLMError(f"embeddings: rede {type(exc).__name__}") from exc
+        raise EmbedError(
+            f"embeddings: rede {type(exc).__name__}", cause="rede"
+        ) from exc
     ms = (time.perf_counter() - started) * 1000
 
     if response.status_code != 200:
-        raise LLMError(f"embeddings: HTTP {response.status_code} ({response.text[:120]})")
+        raise EmbedError(
+            f"embeddings: HTTP {response.status_code} ({response.text[:120]})",
+            cause="http",
+        )
     try:
         data = response.json()
     except ValueError as exc:
-        raise LLMError("embeddings: resposta do modelo nao era JSON") from exc
+        raise EmbedError("embeddings: resposta do modelo nao era JSON", cause="resposta") from exc
 
     # ⚠️ O erro vem DENTRO de um 200 — sem esta checagem, o chamador recebe
     # "sem vectores" e perde o motivo real.
@@ -269,8 +304,18 @@ def embed(texts: list[str], kind: str = "db", model: str = EMBED_MODEL,
     code = base_resp.get("status_code")
     if code not in (None, 0):
         message = str(base_resp.get("status_msg") or "")
-        hint = " (rate limit: tentar mais tarde)" if code == 1002 else ""
-        raise LLMError(f"embeddings: base_resp {code}{hint} {message[:120]}")
+        try:
+            code_int = int(code)
+        except (TypeError, ValueError):
+            code_int = None
+        causa = "desconhecido"
+        if code_int is not None:
+            causa = CAUSAS_EMBED.get(code_int, causa)
+        raise EmbedError(
+            f"embeddings: base_resp {code} ({causa}) {message[:120]}",
+            code=code_int,
+            cause=causa,
+        )
 
     rows = data.get("vectors") or data.get("data") or []
     vectors: list[list[float]] = []
@@ -280,12 +325,16 @@ def embed(texts: list[str], kind: str = "db", model: str = EMBED_MODEL,
             continue
         vectors.append([float(x) for x in raw])
     if not vectors:
-        raise LLMError(f"embeddings: resposta sem vectores ({str(data)[:120]})")
+        raise EmbedError(
+            f"embeddings: resposta sem vectores ({str(data)[:120]})", cause="vazio"
+        )
     dim = len(vectors[0])
     if any(len(v) != dim for v in vectors):
-        raise LLMError("embeddings: vectores com dimensoes diferentes")
+        raise EmbedError("embeddings: vectores com dimensoes diferentes", cause="dimensao")
     if dim != EMBED_DIM:
-        raise LLMError(f"embeddings: dim {dim} (o indice espera {EMBED_DIM})")
+        raise EmbedError(
+            f"embeddings: dim {dim} (o indice espera {EMBED_DIM})", cause="dimensao"
+        )
     return EmbedResult(
         vectors=vectors,
         model=str(data.get("model") or model),

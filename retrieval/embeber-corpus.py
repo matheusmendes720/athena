@@ -123,7 +123,7 @@ def main(argv: list[str] | None = None) -> int:
                 "INSERT OR REPLACE INTO vec_chunk(chunk_id, embedding) VALUES(?,?)",
                 [
                     (cid, sqlite_vec.serialize_float32(vecs[j]))
-                    for j, (cid, _t) in enumerate(blocko)
+                    for j, (cid, _t) in enumerate(bloco)
                 ],
             )
             con.commit()
