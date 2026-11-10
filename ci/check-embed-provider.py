@@ -67,7 +67,12 @@ from typing import Any
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
-from athena import llm  # noqa: E402
+#: ⚠️ **O `athena.llm` NÃO é importado aqui.** O job `dense` da CI corre este
+#: auto-teste **sem instalar o produto** (o portão tem de ser stdlib puro) ⇒ ⇒
+#: um import no topo do ficheiro rebentava com `ModuleNotFoundError: httpx`
+#: (medido na run `42844515583`, 2026-11-10). ⇒ ⇒ o import é **tardio**, dentro
+#: de `medir()`: a **decisão** tem de ser importável sem rede, sem chave e sem
+#: dependências — é isso que a torna testável.
 
 #: O texto do probe. Curto de propósito: a cota é medida em **pedidos**.
 TEXTO_PADRAO = "uma pergunta de teste"
@@ -96,6 +101,9 @@ ACCOES: dict[str, str] = {
 
 def medir(texto: str = TEXTO_PADRAO) -> dict[str, Any]:
     """Manda UM texto ao fornecedor. Devolve o estado — **sem** segredos."""
+    #: ⚠️ Import tardio — ver a nota no topo do ficheiro.
+    from athena import llm
+
     medido: dict[str, Any] = {
         "ok": False,
         "causa": None,
