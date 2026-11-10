@@ -7,16 +7,16 @@
   },
   "source": {
     "repo": "matheusmendes720/mobile-harness",
-    "ref": "6454df8334b85f3505d67b2a4ba263df3c17bc9c",
+    "ref": "7f85b47af1e82df35c768b31203c83eeb53d739e",
     "branch": "main"
   },
   "files": [
     {
       "local": "contracts/vendor/CONTRACT.md",
       "source_path": "docs/app-foundation/CONTRACT.md",
-      "sha256": "f733273bb3255262ff2d94e07b1f0fb009bbbd28ead622df96e21a07d494cb53",
-      "bytes": 22886,
-      "lines": 238
+      "sha256": "3de1a7a60118494d79a4bf20eb389cb8901b55cda7ea7eb49542e40469ce542a",
+      "bytes": 23718,
+      "lines": 259
     },
     {
       "local": "contracts/vendor/product.md",

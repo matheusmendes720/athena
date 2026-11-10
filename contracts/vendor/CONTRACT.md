@@ -1,3 +1,24 @@
+---
+title: "CONTRACT — o substrato que Athena e Hefesto implementam"
+date: 2026-10-26
+status: ATIVO
+decision_owner: matheus
+tags: [contrato, envelope, cross-app, substrate, transversal]
+id: contract
+kind: reference
+vertical: cross
+scope: transversal
+verified: 2026-10-26
+depends_on: []
+supersedes: []
+superseded_by: []
+question_answers:
+  - "Que contratos cross-app (C-1..C-6) os tres produtos implementam?"
+  - "Qual e a forma do envelope comum e o que e que ele garante?"
+  - "Que superficie assincrona substituiu o SSE e onde vai o bearer?"
+excludes: [inference-stack, knowledge-vault]
+---
+
 # CONTRACT — o substrato que Athena e Hefesto implementam
 
 <!-- medido: 2026-10-26 · topologia: 2026-11-04 (ver o aviso) · probe: `bridge/scripts/site-probe.py` -->
@@ -52,13 +73,13 @@
 > provar que isso funciona. ⇒ o que se herda da topologia anterior é o
 > **método** (C-1..C-6, o envelope, o portão), **não** a topologia: a forma
 > viaja como dependência versionada
-> (`docs/adr/ADR-0040-produtos-cloud-native-em-repos-proprios.md:197`, D-5)
+> (`docs/adr/ADR-0040-produtos-cloud-native-em-repos-proprios.md:218`, D-5)
 > ⇒ ✅ **medido 2026-11-09: o gate de drift determinístico entre a cópia e o
 > canónico EXISTE** — `bridge/scripts/contract-drift-check.py` (o **gate 1.1.0**):
 > C1 integridade · C2 proveniência · C3 o canónico avançou · C4 as rotas contra
 > os decoradores · C5 as citações contra os símbolos ⇒ sai **≠ 0** se divergir —
 > o que fecha a lacuna que a D-5 declarava
-> (`docs/adr/ADR-0040-produtos-cloud-native-em-repos-proprios.md:365`) ⇒ ⇒ e
+> (`docs/adr/ADR-0040-produtos-cloud-native-em-repos-proprios.md:386`) ⇒ ⇒ e
 > já guarda o **protocolo WS versionado**
 > ([`../adr/ADR-0047-o-protocolo-ws-e-um-artefacto-versionado.md`](../adr/ADR-0047-o-protocolo-ws-e-um-artefacto-versionado.md)).
 >
@@ -69,9 +90,9 @@
 > 1. **o destino dos ~36 scripts de `bridge/scripts/`** que referenciam
 >    `openclaw|18789|herdr` (medido 2026-11-05: `git ls-files bridge/scripts`
 >    ⇒ **69** tracked; `Select-String -Pattern 'openclaw|18789|herdr'` ⇒ **36**
->    casa) — *sair da máquina não é sair do repo* (`docs/STATE.md:48`);
+>    casa) — *sair da máquina não é sair do repo* (`docs/STATE.md:69`);
 > 2. **o resíduo autorizado no PC** — a decisão diz «**apenas o gateway
->    hermes**» (`docs/STATE.md:31`), e a máquina tem **hermes + collie + web-ui
+>    hermes**» (`docs/STATE.md:52`), e a máquina tem **hermes + collie + web-ui
 >    + roamgate**;
 > 3. **o destino das rotas do tailnet** — quem republica `/athena` `/hefesto`
 >    `/telegram`, e o que acontece a `/openclaw` e `:8443`.
@@ -83,14 +104,14 @@
 | **Não existe um "único canal vivo"** — medido 2026-11-05 (`tailscale serve status` · `bridge/scripts/site-probe.py`): das **10** rotas do tailnet, **9** dão **502** e **1** responde **200** (`:8444` → `8787`, 16 124 B); `/knowledge` dá **404** no root e **401** em `/mcp` — o MCP do vault **está vivo** (401 = token recusado, §4), mas a rota **não expõe a raiz**. O número de 2026-10-26 («`/knowledge`: 200 em 92 ms do celular») **envelheceu** | **o canal padrão é HTTPS + bearer**, não SSH e não WebSocket — mas a prova tem de ser **por rota**, e o estado de 2026-11-05 é **502 em 9 das 10** |
 | `ssh` do **PC → celular** falha com `socket: No buffer space available` — mas o **TCP 8022 responde em 264 ms** | o **cliente** quebra, não a rede ⇒ a rede não é o canal, e o cliente não é o contrato |
 | `ssh` do **celular → PC** conecta (`:22` aberto) mas é recusado (`publickey`) | sem chave registrada ⇒ o TUI **não** pode depender de SSH |
-| O gateway OpenClaw está **sem processo** e o WS fecha com **1006 por design** (sem auth) — ⚠️ **medido 2026-11-05: desinstalado** (`Get-ScheduledTask` ⇒ `OpenClaw Gateway`, `OpenClaw Gateway Watchdog`, `OpenClaw Boot Guardian` **ABSENT** · `C:\Users\mathe\openclaw` **ausente** · **0** processos) | **não** construir sobre ele — e agora por **decisão** (`docs/STATE.md:29`), não por doença |
+| O gateway OpenClaw está **sem processo** e o WS fecha com **1006 por design** (sem auth) — ⚠️ **medido 2026-11-05: desinstalado** (`Get-ScheduledTask` ⇒ `OpenClaw Gateway`, `OpenClaw Gateway Watchdog`, `OpenClaw Boot Guardian` **ABSENT** · `C:\Users\mathe\openclaw` **ausente** · **0** processos) | **não** construir sobre ele — e agora por **decisão** (`docs/STATE.md:50`), não por doença |
 | `api.telegram.org` responde **só por IPv4** (o `curl` padrão tenta IPv6 e leva 000) | qualquer cliente de Telegram neste site **precisa forçar IPv4** |
 
 ## 1. Canal
 
 | Item | Regra |
 |---|---|
-| Transporte | **No servidor**, o TLS é o **do próprio serviço** — o `tailscale serve` local **deixa de ser o plano de dados dos produtos** (`docs/adr/ADR-0040-produtos-cloud-native-em-repos-proprios.md:162`, D-2). **No cockpit**, o invariante continua: `tailscale serve` com bind `127.0.0.1` — **nunca** `0.0.0.0` |
+| Transporte | **No servidor**, o TLS é o **do próprio serviço** — o `tailscale serve` local **deixa de ser o plano de dados dos produtos** (`docs/adr/ADR-0040-produtos-cloud-native-em-repos-proprios.md:183`, D-2). **No cockpit**, o invariante continua: `tailscale serve` com bind `127.0.0.1` — **nunca** `0.0.0.0` |
 | Rota | uma por app: `/athena`, `/hefesto` — **ao lado** das existentes, nunca no lugar |
 | Auth | `Authorization: Bearer <token>`; o token **nunca** no código, nunca no git |
 | Superfície assíncrona | `/v1/ws` **em cada produto**, no **mesmo** app FastAPI/uvicorn — **nenhum** serviço novo; o SSE de `/v1/events` **deixa de ser a via de progresso** ([`../adr/ADR-0044-o-ws-substitui-o-sse-e-o-tui-em-go.md`](../adr/ADR-0044-o-ws-substitui-o-sse-e-o-tui-em-go.md) D-1 · D-2). ⛔ **não implementada** — medido 2026-11-08: **nenhum** dos dois produtos tem rota de WS ⇒ ✅ **medido 2026-11-09: implementada nos DOIS** (`hefesto/src/hefesto/service.py:276` · `athena/src/athena/service.py:202`) |
@@ -102,8 +123,8 @@
 
 | Item | Regra |
 |---|---|
-| Porta | loopback, uma por app, **fixa** (a rota do tailnet aponta para ela — se a porta mudar, a rota fica stale e o sintoma é 502 com o servidor vivo). ⚠️ **no servidor** a porta e o bind passam a ser do **serviço** (`docs/adr/ADR-0040-produtos-cloud-native-em-repos-proprios.md:232`, D-8) ⇒ a regra do loopback é a do **cockpit** |
-| Bind | `127.0.0.1` sempre **no cockpit** (**nunca** `0.0.0.0`) — ⚠️ **medido 2026-11-05:** o `hermes` escuta em `0.0.0.0` (`8642`); ele **fica** por decisão (`docs/STATE.md:31`), mas ⛔ o resíduo **restante** (collie · web-ui · roamgate) **não** está decidido |
+| Porta | loopback, uma por app, **fixa** (a rota do tailnet aponta para ela — se a porta mudar, a rota fica stale e o sintoma é 502 com o servidor vivo). ⚠️ **no servidor** a porta e o bind passam a ser do **serviço** (`docs/adr/ADR-0040-produtos-cloud-native-em-repos-proprios.md:253`, D-8) ⇒ a regra do loopback é a do **cockpit** |
+| Bind | `127.0.0.1` sempre **no cockpit** (**nunca** `0.0.0.0`) — ⚠️ **medido 2026-11-05:** o `hermes` escuta em `0.0.0.0` (`8642`); ele **fica** por decisão (`docs/STATE.md:52`), mas ⛔ o resíduo **restante** (collie · web-ui · roamgate) **não** está decidido |
 | Processo | um serviço por app, com supervisor (§7) |
 | Portas ocupadas | `7317` `8787` `8788` `8642` `18789` `27201` → **não colidir** (medido 2026-10-26) · **re-medido 2026-11-05**: a escutar `27201` · `8787` · `8642`; fechadas `27210` `27211` `27212` `27213` `18789` `7317` `8788` |
 
@@ -182,10 +203,10 @@ transporte.
 | Item | Regra |
 |---|---|
 | Quantos bots | **1 bot por subprojeto** (decisão de 2026-10-30) — o `@athenas8bot` é da Athena, o `@HefestoX540bot` é do Hefesto; **1 token, 1 processo, 1 supervisor por bot**. Antes (2026-10-26): 1 bot, 2 namespaces. Ver [ADR-0012](../../docs/adr/ADR-0012-um-bot-por-subprojeto.md) |
-| Onde roda | **no servidor** (long polling) — o produto migra **inteiro** (`docs/adr/ADR-0040-produtos-cloud-native-em-repos-proprios.md:162`, D-2); o celular é o cliente do Telegram, não o host do bot. ⚠️ **medido 2026-11-05:** a migração **não aconteceu** ⇒ a superfície ainda é a do PC, e o token real **não existe** ⇒ o bot não corre em lado nenhum |
+| Onde roda | **no servidor** (long polling) — o produto migra **inteiro** (`docs/adr/ADR-0040-produtos-cloud-native-em-repos-proprios.md:183`, D-2); o celular é o cliente do Telegram, não o host do bot. ⚠️ **medido 2026-11-05:** a migração **não aconteceu** ⇒ a superfície ainda é a do PC, e o token real **não existe** ⇒ o bot não corre em lado nenhum |
 | Egress | **IPv4 forçado** (o v6 do PC não tem rota para o Telegram) |
 | Credencial | **1 por bot**: `code_space/_secrets/telegram-bot-token.env` (Athena) · `code_space/_secrets/hefesto/telegram-bot-token.env` (Hefesto) — ⚠️ são os caminhos **do cockpit**; com o produto no servidor são **outros** ⇒ ⛔ não escritos no repo |
-| Segredo por processo | o `TELEGRAM_SECRETS_DIR` é **por processo** — 2 bots, **2 diretórios**. Os **nomes dos arquivos são fixos** (`config.py:159`): o que muda é o **diretório**, não o arquivo. ⚠️ **o diretório carrega 3 arquivos, não 1**: `telegram-bot-token.env` · `telegram-owner-ids.env` · **`minimax.env`** — o mesmo `TELEGRAM_SECRETS_DIR` é lido por `telegram/src/telegram_channel/llm.py:49-58` ⇒ um diretório por bot **sem** o `minimax.env` copiado deixa o canal **responder sem síntese, em silêncio** (`llm.py:108-113`). Uma env global (usuário ou máquina) faria os dois bots trocarem de token no próximo restart. ✅ **medido em 2026-10-30: a env JÁ é definida por processo** — `hefesto/ops/hefesto.service.py:326` (⚠️ **a linha era `:117` na medição de 2026-10-30** — o ficheiro mudou depois, e a env vive agora em `:326`) e `telegram/ops/telegram_channel.service.py:76` (`TELEGRAM_NAMESPACES` → `athena`), com 5 testes verdes ⇒ os 2 bots **não** caem no mesmo token. ⇒ ⇒ **a âncora é o símbolo** (`env["TELEGRAM_SECRETS_DIR"]` · `env["TELEGRAM_NAMESPACES"]` · `env["TELEGRAM_VAR_DIR"]`): o portão só vê «a linha existe e não está vazia» ⇒ ⇒ **uma citação para a linha errada ao lado passa verde.** ✅ **medido em 2026-10-31: o `minimax.env` já foi copiado** para `_secrets/hefesto/` (prova: com `TELEGRAM_SECRETS_DIR` apontando para lá, `llm.load_credentials()` ⇒ `rc=0`) ⇒ o bot do Hefesto não fica sem síntese |
+| Segredo por processo | o `TELEGRAM_SECRETS_DIR` é **por processo** — 2 bots, **2 diretórios**. Os **nomes dos arquivos são fixos** (`config.py:159`): o que muda é o **diretório**, não o arquivo. ⚠️ **o diretório carrega 3 arquivos, não 1**: `telegram-bot-token.env` · `telegram-owner-ids.env` · **`minimax.env`** — o mesmo `TELEGRAM_SECRETS_DIR` é lido por `telegram/src/telegram_channel/llm.py:49-58` ⇒ um diretório por bot **sem** o `minimax.env` copiado deixa o canal **responder sem síntese, em silêncio** (`llm.py:108-113`). Uma env global (usuário ou máquina) faria os dois bots trocarem de token no próximo restart. ✅ **medido em 2026-10-30: a env JÁ é definida por processo** — `hefesto/ops/hefesto.service.py:353` (⚠️ **a linha era `:117` na medição de 2026-10-30** — o ficheiro mudou depois, e a env vive agora em `:353`: a cura dos supervisores de **09/11** — `telegram_channel.supervisao` — deslocou o ficheiro; ⚠️ **reancorado outra vez no mesmo dia**, a cura ganhou **+1** linha depois da medição) e `telegram/ops/telegram_channel.service.py:91` (`TELEGRAM_NAMESPACES` → `athena`; ⚠️ era `:76` antes da mesma cura), com 5 testes verdes ⇒ os 2 bots **não** caem no mesmo token. ⇒ ⇒ ⇒ **a âncora é o símbolo** (`env["TELEGRAM_SECRETS_DIR"]` · `env["TELEGRAM_NAMESPACES"]` · `env["TELEGRAM_VAR_DIR"]`): o portão só vê «a linha existe e não está vazia» ⇒ ⇒ ⇒ **uma citação para a linha errada ao lado passa verde.** ✅ **medido em 2026-10-31: o `minimax.env` já foi copiado** para `_secrets/hefesto/` (prova: com `TELEGRAM_SECRETS_DIR` apontando para lá, `llm.load_credentials()` ⇒ `rc=0`) ⇒ o bot do Hefesto não fica sem síntese |
 | Estado | o polling escreve num log local; reconexão é do supervisor, não do bot |
 | Writes | `/write` cria **rascunho**; nada entra no vault sem aprovação do dono |
 
@@ -234,5 +255,5 @@ transporte.
   (`bridge/scripts/contract-drift-check.py`, o **gate 1.1.0**), e **já guarda o
   protocolo WS versionado** (o `sha256` do `ws-protocol.schema.json` no
   `contracts/MANIFEST.json` de cada produto) ⇒ ⇒ a lacuna que a D-5 declarava
-  está fechada (`docs/adr/ADR-0040-produtos-cloud-native-em-repos-proprios.md:365`).
+  está fechada (`docs/adr/ADR-0040-produtos-cloud-native-em-repos-proprios.md:386`).
 - Não é o V2 (`inference/`): nenhum modelo roda no celular por causa disto.
