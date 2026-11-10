@@ -268,4 +268,10 @@ jobs:
         run: |
           set -euo pipefail
           for f in deploy/*.sh; do bash -n "$f"; done
+          # ⚠️ **O `tui/tui` é bash que corre no APARELHO** (Termux, 40
+          # colunas, sem ncurses) ⇒ ⇒ ⇒ é do mesmo género que os scripts do
+          # deploy ⇒ ⇒ ⇒ e a sintaxe dele **não** estava verificada: um
+          # `bash -n` custa um segundo e apanha um erro de sintaxe ANTES de
+          # o dono o descobrir no telefone, com o cliente a não abrir.
+          bash -n tui/tui
           echo "✅ a sintaxe dos scripts do deploy esta valida"

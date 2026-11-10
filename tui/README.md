@@ -79,16 +79,25 @@ Nunca vem da linha de comando — apareceria no `ps`. O cliente lê, por ordem:
 
 Envelope único: `{ok, data, error, ms, degraded}`.
 
-## Estado medido (2026-11-09)
+## Estado medido (2026-11-10)
 
-⛔ **A Athena ainda não está num contentor.** `/srv/athena/deploy/` existe e
-está completo, mas o deploy é por CI (a imagem vem de
-`ghcr.io/matheusmendes720/athena`), e o `preflight.sh` correndo no host falha
-no `DEPLOY_SSH_KEY`, que é um secret **da CI**, não do host.
+⛔ → ✅ **A Athena está num contentor — e este cliente já falou com ele.**
+Medido 2026-11-10 contra a **imagem implantada** na VPS
+(`ghcr.io/matheusmendes720/athena:sha-840d2f38caee` = HEAD `840d2f3` deste
+repo), contentor `athena-api-1` **healthy**, por um túnel SSH:
 
-Por isso este cliente foi escrito **contra o contrato medido**, não contra uma
-instância viva: `tui --once` devolve **3** (sem serviço) e o painel mostra o
-estado offline honesto. Quando a imagem subir, o cliente já fala com ela.
+| comando | o que devolveu |
+|---|---|
+| `tui --once` | `ok=true  degradado=—` · **rc=0** |
+| `tui --json` | `{"ok":true,"data":{"state":"idle","uptime_s":689.4,…,"degraded":[]}}` |
+| `tui ask "o que é o ADR-0043"` | **rc=0** — síntese fundamentada (`[S1]`…`[S6]`) que diz, honestamente, que os trechos **não** definem o ADR-0043 |
+| token errado | **HTTP 401** `{"detail":"bearer invalido"}` — a porta recusa a sério |
 
-⚠️ **Não testado no aparelho**: em 2026-11-09 o telefone estava inacessível
-(8022 e 5555 fechadas).
+⇒ **A promessa de 2026-11-09 («quando a imagem subir, o cliente já fala com
+ela») está cumprida.** E a frase que o painel mostrava quando o serviço não
+respondia (*«a Athena ainda não está num contentor»*) era **FALSA** ⇒ ⇒ ⇒ foi
+tirada: um texto de estado que leva data envelhece e acaba por **mentir** ⇒ ⇒
+⇒ o painel diz agora só o que é verdade no momento: *«não respondeu»*.
+
+⚠️ **Não testado no aparelho**: em 2026-11-10 o telefone continuava
+inacessível (8022 e 5555 fechadas). O que está medido é a VPS, a partir do PC.

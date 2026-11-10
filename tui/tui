@@ -122,18 +122,22 @@ draw_footer() { hr; printf '%s\n' "$(clip "1 estado 2 perguntar 3 fontes 4 saude
 draw_screen() { draw_header "$TITLE"; printf '%s\n' "$BODY"; draw_footer; }
 
 offline_body() {
+  # ⚠️ **Este texto NAO leva data, e NAO leva um numero.** Medido 2026-11-10:
+  # a versao anterior dizia *"A Athena ainda nao esta' num contentor (medido
+  # 2026-11-09)"* — e isso era **FALSO**: a Athena esta' em contentor na VPS
+  # (`athena-api-1`, healthy) e este cliente fala com ela. ⇒ ⇒ ⇒ um texto que
+  # afirma um **estado** envelhece e passa a **mentir** para quem o le no
+  # momento errado ⇒ ⇒ ⇒ ⇒ aqui o texto so' diz o que se pode medir AGORA:
+  # *"nao respondeu"* ⇒ ⇒ ⇒ e da a acao que resolves.
   BODY="
 
   SEM RESPOSTA
 
   $BASE nao respondeu.
 
-  A Athena ainda nao esta' num
-  contentor (medido 2026-11-09:
-  /srv/athena existe, o deploy
-  e' por CI no GHCR).
-
-  no aparelho, quando subir:
+  A Athena vive na VPS, implantada por
+  CI (a imagem vem do GHCR). Para a
+  alcancar a partir do aparelho:
   ssh -N -L 27210:127.0.0.1:27210 vps"
 }
 
