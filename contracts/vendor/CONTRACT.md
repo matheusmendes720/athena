@@ -90,9 +90,9 @@ excludes: [inference-stack, knowledge-vault]
 > 1. **o destino dos ~36 scripts de `bridge/scripts/`** que referenciam
 >    `openclaw|18789|herdr` (medido 2026-11-05: `git ls-files bridge/scripts`
 >    ⇒ **69** tracked; `Select-String -Pattern 'openclaw|18789|herdr'` ⇒ **36**
->    casa) — *sair da máquina não é sair do repo* (`docs/STATE.md:69`);
+>    casa) — *sair da máquina não é sair do repo* (`docs/STATE.md:95`);
 > 2. **o resíduo autorizado no PC** — a decisão diz «**apenas o gateway
->    hermes**» (`docs/STATE.md:52`), e a máquina tem **hermes + collie + web-ui
+>    hermes**» (`docs/STATE.md:78`), e a máquina tem **hermes + collie + web-ui
 >    + roamgate**;
 > 3. **o destino das rotas do tailnet** — quem republica `/athena` `/hefesto`
 >    `/telegram`, e o que acontece a `/openclaw` e `:8443`.
@@ -104,7 +104,7 @@ excludes: [inference-stack, knowledge-vault]
 | **Não existe um "único canal vivo"** — medido 2026-11-05 (`tailscale serve status` · `bridge/scripts/site-probe.py`): das **10** rotas do tailnet, **9** dão **502** e **1** responde **200** (`:8444` → `8787`, 16 124 B); `/knowledge` dá **404** no root e **401** em `/mcp` — o MCP do vault **está vivo** (401 = token recusado, §4), mas a rota **não expõe a raiz**. O número de 2026-10-26 («`/knowledge`: 200 em 92 ms do celular») **envelheceu** | **o canal padrão é HTTPS + bearer**, não SSH e não WebSocket — mas a prova tem de ser **por rota**, e o estado de 2026-11-05 é **502 em 9 das 10** |
 | `ssh` do **PC → celular** falha com `socket: No buffer space available` — mas o **TCP 8022 responde em 264 ms** | o **cliente** quebra, não a rede ⇒ a rede não é o canal, e o cliente não é o contrato |
 | `ssh` do **celular → PC** conecta (`:22` aberto) mas é recusado (`publickey`) | sem chave registrada ⇒ o TUI **não** pode depender de SSH |
-| O gateway OpenClaw está **sem processo** e o WS fecha com **1006 por design** (sem auth) — ⚠️ **medido 2026-11-05: desinstalado** (`Get-ScheduledTask` ⇒ `OpenClaw Gateway`, `OpenClaw Gateway Watchdog`, `OpenClaw Boot Guardian` **ABSENT** · `C:\Users\mathe\openclaw` **ausente** · **0** processos) | **não** construir sobre ele — e agora por **decisão** (`docs/STATE.md:50`), não por doença |
+| O gateway OpenClaw está **sem processo** e o WS fecha com **1006 por design** (sem auth) — ⚠️ **medido 2026-11-05: desinstalado** (`Get-ScheduledTask` ⇒ `OpenClaw Gateway`, `OpenClaw Gateway Watchdog`, `OpenClaw Boot Guardian` **ABSENT** · `C:\Users\mathe\openclaw` **ausente** · **0** processos) | **não** construir sobre ele — e agora por **decisão** (`docs/STATE.md:76`), não por doença |
 | `api.telegram.org` responde **só por IPv4** (o `curl` padrão tenta IPv6 e leva 000) | qualquer cliente de Telegram neste site **precisa forçar IPv4** |
 
 ## 1. Canal
@@ -124,7 +124,7 @@ excludes: [inference-stack, knowledge-vault]
 | Item | Regra |
 |---|---|
 | Porta | loopback, uma por app, **fixa** (a rota do tailnet aponta para ela — se a porta mudar, a rota fica stale e o sintoma é 502 com o servidor vivo). ⚠️ **no servidor** a porta e o bind passam a ser do **serviço** (`docs/adr/ADR-0040-produtos-cloud-native-em-repos-proprios.md:253`, D-8) ⇒ a regra do loopback é a do **cockpit** |
-| Bind | `127.0.0.1` sempre **no cockpit** (**nunca** `0.0.0.0`) — ⚠️ **medido 2026-11-05:** o `hermes` escuta em `0.0.0.0` (`8642`); ele **fica** por decisão (`docs/STATE.md:52`), mas ⛔ o resíduo **restante** (collie · web-ui · roamgate) **não** está decidido |
+| Bind | `127.0.0.1` sempre **no cockpit** (**nunca** `0.0.0.0`) — ⚠️ **medido 2026-11-05:** o `hermes` escuta em `0.0.0.0` (`8642`); ele **fica** por decisão (`docs/STATE.md:78`), mas ⛔ o resíduo **restante** (collie · web-ui · roamgate) **não** está decidido |
 | Processo | um serviço por app, com supervisor (§7) |
 | Portas ocupadas | `7317` `8787` `8788` `8642` `18789` `27201` → **não colidir** (medido 2026-10-26) · **re-medido 2026-11-05**: a escutar `27201` · `8787` · `8642`; fechadas `27210` `27211` `27212` `27213` `18789` `7317` `8788` |
 
