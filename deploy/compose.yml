@@ -58,9 +58,32 @@ services:
       #
       # O ficheiro, nunca a env: um segredo numa env aparece em `docker inspect`.
       ATHENA_SECRETS_DIR: /run/secrets
-      # O MCP do vault é do **cockpit**, não do servidor. A env existe para
-      # que o `doctor` aponte para lá e não para o loopback.
-      ATHENA_MCP_URL: ${ATHENA_MCP_URL:-http://knowledge:27201/mcp}
+      # O MCP do vault é do **cockpit**, não do servidor — e a env aponta
+      # para lá **pela via privada do tailnet** (ADR-0043 D-5: o tailnet deixa
+      # de ser a *superfície* de produto e passa a ser a via cockpit⟷servidor).
+      #
+      # ⚠️ **O valor anterior era um nome de rede Docker** (`http://knowledge:
+      # 27201/mcp`): na caixa esse nome **não resolve** ⇒ o `doctor` dizia
+      # *"mcp.plano_dados: sem resposta: [Errno -3] Temporary failure in name
+      # resolution"* ⇒ **o plano de dados do MCP era impossível de medir em
+      # produção**, e o `doctor` do produto ficava cego sem dizer que era.
+      # ⇒ o `tailscale serve` do cockpit publica `/knowledge` ⇒ a porta é o
+      # `27201` do cockpit, pelo tailnet.
+      # ⇒ **medido 2026-11-11 da caixa:** a rota responde **401** ⇒ o MCP
+      # está lá e exige o bearer (o 401 é a prova de que o plano de dados
+      # existe e pede credencial — não que está em baixo).
+      ATHENA_MCP_URL: ${ATHENA_MCP_URL:-https://flytwist.tail78a4a0.ts.net/knowledge/mcp}
+      # O bearer do MCP, por **ficheiro** (nunca na env: um segredo numa env
+      # aparece em `docker inspect`). O `doctor.load_mcp_token()` le o
+      # `ATHENA_MCP_TOKEN_FILE` antes do `state.json` do silo ⇒ na caixa o
+      # ficheiro é a unica origem possivel (o `state.json` vive no cockpit).
+      # ⇒ o ficheiro entrega-se assim (o dono entra-o; o valor não vai no chat):
+      #
+      #   # no PC, sem imprimir o valor:
+      #   (Get-Content 'C:\Users\mathe\code_space\moblie_harness\knowledge\logs\state.json' -Raw |
+      #     ConvertFrom-Json).mcpTransport.bearerToken |
+      #     ssh hetzner 'cat > /srv/athena/deploy/secrets/athena_mcp_token && chmod 600 /srv/athena/deploy/secrets/athena_mcp_token'
+      ATHENA_MCP_TOKEN_FILE: /run/secrets/athena_mcp_token
     volumes:
       - vault:/vault:ro
       - state:/state
