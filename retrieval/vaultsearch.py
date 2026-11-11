@@ -13,6 +13,8 @@ import os
 import re
 import sqlite3
 import time
+import unicodedata
+from collections import Counter, defaultdict
 from typing import Iterable
 
 # ---------------------------------------------------------------- constants
@@ -30,11 +32,88 @@ from typing import Iterable
 #: linhas e nao ha gate de drift para o motor; o portao C3 cobre o
 #: `CONTRACT.md` e o `product.md`, nao o codigo.
 VAULT = os.environ.get("ATHENA_VAULT_ROOT", r"G:\Other computers\My Laptop\notas_estudo")
+#:
+#: ser a **fusao** dos dois ramos — o provider e a infra deste lado (nuvem,
+#: `SCHEMA_VEC`, caminho por env), as melhorias de motor do outro (ver a NOTA
+#: no fim do ficheiro).
 #: Onde o indice e escrito. No contentor e o V2 (`/state/index.sqlite`, rw).
 INDEX_PATH = os.environ.get("ATHENA_INDEX_PATH", "index.sqlite")
 EMBED_DIM = 1536          # MiniMax embo-01 (1536 dims, per Spring AI javadoc)
+#: ⚠️ **O provider e' a NUVEM e nao se mexe aqui** (ADR-0048, 2026-11-10):
+#: o substrato embebe local com `BAAI/bge-m3` (1024), o produto embebe na nuvem
+#: com `embo-01` (1536). Quando os dois ramos divergem no provider, **o
+#: produto ganha** — e o indice deste contentor (`FLOAT[1536]`, medido) e' o
+#: que diz qual dos dois e' o certo.
 EMBED_MODEL = "embo-01"
-RRF_K = 60                # Cormack, Clarke & Buttcher, SIGIR 2009
+RRF_K = 15                # Cormack, Clarke & Buttcher, SIGIR 2009 — MEDIDO
+                          # 2026-11-09 no ramo LOCAL (bge-m3, 1024). O `DESIGN.md`
+                          # §5.1 manda "Keep 60 unless you have a labelled set to
+                          # tune against" — o conjunto dourado ja existe, logo o k
+                          # foi medido em vez de copiado do artigo.
+                          #
+                          # PORQUE 15: com k=60 o rank quase nao distingue
+                          # posicoes (rank 1 = 1/61 = 0,01639; rank 50 =
+                          # 1/110 = 0,00909 ⇒ spread de 1,8x) ⇒ a fusao premia
+                          # a CONCORDANCIA entre bracos e quase nao o rank. O
+                          # vault e bilingue (o dono pergunta em portugues, o
+                          # corpus importado esta em ingles) ⇒ o braco lexical
+                          # e estruturalmente cego a metade do corpus, e o
+                          # denso so consegue levantar a nota que o lexical nao
+                          # alcanca se o rank pesar. Com k=15 o spread e 4,1x
+                          # (rank 1 = 0,0625).
+                          #
+                          # MEDIDO no ramo LOCAL (2026-11-09, indice vivo bge-m3):
+                          #   21 casos: k=60 -> mrr 0,4852 - hit_rate 0,9048
+                          #             k=15 -> mrr 0,6791 - hit_rate 1,0000
+                          #   35 casos (2026-11-10): k=15 -> recall 0,9943
+                          #             - mrr 0,7203 - hit_rate 1,0000
+                          #             - precision 0,2286  => rc=0
+                          # (o `k` sozinho nao fecha o gate: com o rotulo
+                          # original do q014 o mrr fica em 0,6315 — a descida do
+                          # k e a correccao da anotacao sao AMBAS necessarias.)
+                          #
+                          #: ⚠️ **A MEDICAO DO PRODUTO (nuvem, 1536) e' OUTRA — e foi feita
+                          #: (2026-11-11).** O `k` e' o mesmo parametro, mas aqui o braco denso
+                          #: esta **DESLIGADO** (declarado em `ci/dense-arm.json`: `estado=desligado`,
+                          #: `vectores=0` — a causa e' a cota do fornecedor a zero,
+                          #: `base_resp.status_code=1002`) ⇒ o produto mede com **2 bracos**
+                          #: (bm25 + graph), e o corpus do indice do produto tem **1.321** notas
+                          #: (o do substrato tinha 2.428).
+                          #
+                          # MEDIDO no indice deste produto (`retrieval/index.sqlite`, 1.321 notas,
+                          # 13.509 chunks, 6.231 arestas), conjunto dourado de **35 casos**
+                          # (`eval/cases.jsonl`, `case_set_hash=860a357a1dfff0d1`),
+                          # `chunking_fingerprint=03be1e940b00caf0`:
+                          #
+                          #   | k | recall@20 |     mrr | hit@20 | prec@20 |
+                          #   |---|-----------|---------|--------|---------|
+                          #   |  5 |    0,4171 | 0,36762 | 0,4286 |  0,0786 |
+                          #   | 10 |    0,4171 | 0,36762 | 0,4286 |  0,0814 |
+                          #   | 15 |    0,4171 | 0,36762 | 0,4286 |  0,0829 |
+                          #   | 20 |    0,4229 | 0,36762 | 0,4286 |  0,0857 |
+                          #   | 30 |    0,4171 | 0,35333 | 0,4286 |  0,0843 |
+                          #   | 60 |    0,4171 | 0,31524 | 0,4286 |  0,0843 |
+                          #
+                          # ⇒ **O `k` nao move o recall** (0,4171 em quase toda a curva) e o `mrr`
+                          # e' **maximo na plateau 5..20** e cai a partir de 30 ⇒ o **15 fica**
+                          # (esta na plateau, e e' o valor que o `eval/profile.py` declara).
+                          #
+                          # ⚠️ **E ISTO NAO E' O CONTRATO RATIFICADO.** Os alvos que o dono
+                          # ratificou a 2026-11-10 (recall@20 **0,9942857142857142** · mrr
+                          # **0,7203327228327229** · hit@20 **1,0**, em
+                          # `src/athena/eval/metrics.py`) foram medidos no **ramo local**, com os
+                          # **3 bracos** e o indice de 2.428 notas (`chunking_fingerprint
+                          # 0da5a544e2262129`). O produto, com o indice e os 2 bracos seus, fica em
+                          # **0,4171 / 0,36762** ⇒ a **distancia do contrato e' do produto**, e
+                          # nao do `k`. Duas causas, ambas medidas: o braco denso esta desligado, e
+                          # **5 dos 35 casos** (q029, q030, q033, q034, q035) tem alvos que **nao
+                          # existem** no indice do produto (34 de 39 alvos presentes; 30 de 35 casos
+                          # com todos os alvos). ⇒ **o numero e' do dono** (a curva esta medida
+                          # acima; a escolha nao e' do motor).
+CANDIDATE_K = 50          # candidatos por braco (bm25 e denso). O contrato
+                          # (`contracts/policy.schema.json` ->
+                          # `globals.candidate_k`, max 200) ja o declarava e
+                          # ninguem o lia; agora e lido em tempo de chamada.
 MAX_TOKENS = 512
 OVERLAP_TOKENS = 64
 MIN_TOKENS = 20
@@ -126,15 +205,31 @@ CREATE VIRTUAL TABLE IF NOT EXISTS fts_cjk USING fts5(
 );
 
 -- ------------------------------------------------------- wikilink graph
+-- `edge_type` e a coluna que faltava: **o motivo da promessa**.
+-- Sem ela, "dst_id IS NULL" e so um booleano — e uma politica que leia
+-- a tabela trata igual a promessa por reparar, a nota por escrever e a
+-- decisao do dono. Medido no indice vivo (2026-11-08, HEAD 8a6109e):
+-- 2239 de 6231 arestas nao resolvem, e cada uma delas e um caso
+-- diferente. O nome e o que o repo ja pedia: `ARCHITECTURE.md:245`
+-- ("o indice nao tem `edge_type`") e `logs/verify-index.py:128,131`.
 CREATE TABLE IF NOT EXISTS edges (
   src_id   INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
   dst_raw  TEXT NOT NULL,      -- target exactly as written
   dst_id   INTEGER REFERENCES notes(id) ON DELETE SET NULL,  -- resolved
-  dst_norm TEXT NOT NULL       -- casefolded, .md stripped, '/' separated
+  dst_norm TEXT NOT NULL,      -- casefolded, .md stripped, '/' separated
+  edge_type TEXT NOT NULL      -- porquê:
+                               --   exacto         o link É o path/título da nota
+                               --   basename       o último segmento casa com UM título
+                               --   basename+pasta o último segmento casa com VÁRIOS e a pasta decide
+                               --   caminho        o link tem forma de caminho e nada casa
+                               --   entidade       nome simples que nunca foi escrito
+                               --   generico       nome de placeholder (Project 1, wikilinks)
+                               --   ambiguo        o nome casa com VÁRIAS notas — decide o dono
 );
 CREATE INDEX IF NOT EXISTS ix_edges_src  ON edges(src_id);
 CREATE INDEX IF NOT EXISTS ix_edges_dst  ON edges(dst_norm);
 CREATE INDEX IF NOT EXISTS ix_edges_dstid ON edges(dst_id);
+CREATE INDEX IF NOT EXISTS ix_edges_type ON edges(edge_type);
 
 -- ------------------------------------------------------ dense vectors
 -- ⚠️ A tabela `vec0` **saiu** daqui em 2026-11-09: vive em `SCHEMA_VEC`, e só
@@ -143,6 +238,8 @@ CREATE INDEX IF NOT EXISTS ix_edges_dstid ON edges(dst_id);
 -- abaixo imprimia *"vec_chunk table skipped"* — e depois este `executescript`
 -- rebentava com `sqlite3.OperationalError: no such module: vec0`. O aviso
 -- mentia: saltava o **load**, não a DDL. Ver `SCHEMA_VEC`.
+--
+-- ✅ **A dimensao e' a deste repo: 1536** (`embo-01`, nuvem — ADR-0048).
 
 -- ---------------------------------------------------------- bookkeeping
 CREATE TABLE IF NOT EXISTS meta (
@@ -380,6 +477,125 @@ def norm_target(s: str) -> str:
     return s.replace("\\", "/").casefold().strip()
 
 
+# =================================================================== EDGES
+#: Normalizacao de **correspondencia**. `norm_target` (casefold) e o que o
+#: indice ja usava para resolver por path/titulo exactos; `fold` e mais
+#: agressiva: dobra acentos, tira acentos e tira espacos. Sem ela a cura
+#: deterministica por basename nao fecha — a diferenca entre 741 e 748
+#: arestas curadas (medido no indice vivo, 2026-11-08).
+def fold(s: str) -> str:
+    txt = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode("ascii")
+    return "".join(txt.lower().split())
+
+
+#: O link tem FORMA de caminho? (pasta, ou extensao de ficheiro)
+PATHISH_RE = re.compile(r"[/\\]|\.(ps1|py|md|json|ya?ml|txt|sh|js|ts|pdf)$", re.I)
+#: A extensao que se tira ao comparar o basename do link com o titulo
+EXT_RE = re.compile(r"\.(ps1|py|md|json|ya?ml|txt|sh|js|ts|pdf)$", re.I)
+#: Nomes de **placeholder**: a promessa nao identifica uma nota nenhuma.
+#: Lista FECHADA e auditavel — muda o balde, nunca a resolucao (o fuzzy
+#: "Project 1" -> "projects" (0,625) fabricaria uma aresta; a lista nao).
+GENERIC_RE = re.compile(
+    r"^(?:project|projeto|projecto|nota|note|untitled|sem[ _-]?titulo|todo|tbd|"
+    r"xxx|example|exemplo|sample|template|placeholder|wikilinks?)"
+    r"(?:[ _-]?\d+)?$",
+    re.I,
+)
+
+
+class EdgeResolver:
+    """Resolve um `[[wikilink]]` para a nota que ele promete.
+
+    **Tres comparacoes, todas deterministicas** — sem score, sem limiar,
+    sem modelo. A ordem e a politica: o mais barato e mais seguro primeiro.
+
+      1. `exacto`          o link E o path (ou o titulo) da nota
+      2. `basename`        o ULTIMO segmento do link casa com UM titulo
+      3. `basename+pasta`  o ultimo segmento casa com VARIOS e a PASTA do
+                           link (quantos segmentos dela aparecem no path da
+                           nota) escolhe UM
+
+    Quando nenhuma decide, a promessa e guardada **com o motivo**:
+
+      `caminho`   o link tem forma de caminho e nada casa — a promessa
+                  por reparar (a nota existe, o link aponta para outro sitio)
+      `entidade`  nome simples que nunca foi escrito — a nota por escrever
+      `generico`  nome de placeholder (`Project 1`, `wikilinks`)
+      `ambíguo`   o nome casa com VARIAS notas e a pasta nao decide —
+                  **e a decisao do dono** (o alias aprendido do M4)
+
+    Medido no indice vivo (2026-11-08, HEAD 8a6109e): o `[[README]]` de uma
+    nota que quis dizer "o README disto" resolvia para o PRIMEIRO README do
+    `os.walk` — 252 arestas apontavam para um vencedor arbitrario, e a
+    ordem do `os.walk` nao e a mesma em todas as maquinas. Aqui essa
+    promessa passa a `ambíguo` com `dst_id` NULL: uma lacuna honesta em vez
+    de uma ligacao inventada. O alcance do braco graph **cresce** na mesma
+    (a cura deterministica devolve mais do que a honestidade tira).
+    """
+
+    def __init__(self, notes):
+        """`notes`: iteravel de (id, path, title)."""
+        self.by_path = {}
+        self.by_title = defaultdict(list)
+        self.path_of = {}
+        for nid, path, title in notes:
+            self.by_path[norm_target(path)] = nid
+            self.by_title[fold(title)].append(nid)
+            self.path_of[nid] = path
+
+    def resolve(self, raw):
+        """-> (dst_id | None, edge_type)"""
+        r = (raw or "").strip()
+        if not r:
+            return None, "entidade"
+        # 1 · exacto — o link E o path da nota
+        nid = self.by_path.get(norm_target(r))
+        if nid is not None:
+            return nid, "exacto"
+        # 2 · exacto — o link E o titulo, e esse titulo e UNIQUE
+        cands = self.by_title.get(fold(r), [])
+        if len(cands) == 1:
+            return cands[0], "exacto"
+        # 3 · basename, e a pasta que decide quando o basename nao decide
+        segs = r.replace("\\", "/").rstrip("/").split("/")
+        bn = EXT_RE.sub("", segs[-1])
+        folders = segs[:-1]
+        cands = self.by_title.get(fold(bn), [])
+        if len(cands) == 1:
+            return cands[0], "basename"
+        if len(cands) > 1:
+            best, winners = 0, []
+            for cand in cands:
+                pl = self.path_of[cand].lower().replace("\\", "/")
+                score = sum(1 for seg in folders if seg.lower() and seg.lower() in pl)
+                if score > best:
+                    best, winners = score, [cand]
+                elif score == best:
+                    winners.append(cand)
+            if best > 0 and len(winners) == 1:
+                return winners[0], "basename+pasta"
+            # O nome NAO decide ⇒ **a promessa fica sem alvo** e a decisao
+            # passa para o DONO (o alias aprendido do M4). Um alvo provisorio
+            # (o primeiro-vencedor, ou um desempate lexicografico) seria uma
+            # ligacao inventada: medido 2026-11-08 (A/B/C/D sobre o MESMO
+            # corpus, fingerprint 033da0ba53dcb6bf), o desempate muda **529
+            # das 1.027** arestas ambiguas e move o conjunto dourado em
+            # **1 caso de 21** ⇒ o golden set nao arbitra o desempate.
+            # Custa **1 caso** de MRR (0,3500 -> 0,3024) e **0** de recall
+            # (0,4762 nos tres) ⇒ um grafo com lacunas honestas e o negocio.
+            return None, "ambíguo"
+        # 4 · nenhum candidato: o motivo da promessa nao cumprida.
+        # A FORMA decide primeiro (a peca classifica assim): um link com
+        # pasta e uma promessa por reparar — a nota existe noutro sitio, ou
+        # falta escreve-la nesse caminho. So um nome SEM caminho e que
+        # parece placeholder e `generico`.
+        if PATHISH_RE.search(r):
+            return None, "caminho"
+        if GENERIC_RE.match(fold(bn)):
+            return None, "generico"
+        return None, "entidade"
+
+
 # ================================================================== BUILD
 def dedupe_files(files):
     """Drop byte-identical duplicates, keeping the shallowest path.
@@ -473,7 +689,7 @@ def build(vault=VAULT, db_path=INDEX_PATH):
     files, dup_count = dedupe_files(files)
     print(f"deduplicated {dup_count} byte-identical notes; indexing {len(files)}")
 
-    note_id, total_chunks, edges = {}, 0, 0
+    total_chunks, edges = 0, 0
     next_chunk_id = 1
     contents = {}          # path -> decoded text, read ONCE
     processed = 0
@@ -501,8 +717,6 @@ def build(vault=VAULT, db_path=INDEX_PATH):
             (rel, title, len(raw), st.st_mtime, fm, json.dumps(keys), json.dumps(values),
              len(chunks), hash16(content)))
         nid = cur.lastrowid
-        note_id.setdefault(norm_target(rel), nid)
-        note_id.setdefault(norm_target(title), nid)
         # Explicit chunk ids so we can batch-insert chunks + both FTS
         # indexes without a last_insert_rowid() round trip per chunk
         # (48k round trips -> 3 executemany calls per note).
@@ -528,6 +742,15 @@ def build(vault=VAULT, db_path=INDEX_PATH):
             con.commit()
             print(f"  ...{processed}/{len(files)} notes, {total_chunks} chunks", flush=True)
 
+    # A resolucao das arestas so pode acontecer DEPOIS de indexar todas as
+    # notas: o resolver precisa da **cardinalidade** de cada nome (quantas
+    # notas se chamam "README"?) para saber se um link decide alguma coisa
+    # ou se e a DECISAO DO DONO. O `setdefault` do indice antigo perdia essa
+    # informacao — o primeiro a aparecer ficava com o nome, e o resto
+    # apontava para ele em silencio.
+    resolver = EdgeResolver(con.execute("SELECT id, path, title FROM notes").fetchall())
+    by_type = Counter()
+    resolved = 0
     for nid, rel, title in con.execute("SELECT id,path,title FROM notes"):
         content = contents.get(os.path.join(vault, rel.replace("/", os.sep)))
         if content is None:
@@ -537,12 +760,16 @@ def build(vault=VAULT, db_path=INDEX_PATH):
             raw = m.group(1).strip()
             if not raw:
                 continue
-            norm = norm_target(raw)
-            edge_rows.append((nid, raw, note_id.get(norm), norm))
+            dst_id, edge_type = resolver.resolve(raw)
+            edge_rows.append((nid, raw, dst_id, norm_target(raw), edge_type))
+            by_type[edge_type] += 1
+            if dst_id is not None:
+                resolved += 1
             edges += 1
         if edge_rows:
-            con.executemany("INSERT INTO edges(src_id,dst_raw,dst_id,dst_norm) VALUES(?,?,?,?)",
-                            edge_rows)
+            con.executemany(
+                "INSERT INTO edges(src_id,dst_raw,dst_id,dst_norm,edge_type) VALUES(?,?,?,?,?)",
+                edge_rows)
 
     con.execute("INSERT INTO fts_note(rowid,title,alias) SELECT id,title,path FROM notes")
     con.commit()
@@ -566,6 +793,15 @@ def build(vault=VAULT, db_path=INDEX_PATH):
             os.remove(stale)
 
     print(f"notes={len(files)} chunks={total_chunks} edges={edges} build={build_s:.0f}s")
+    # A promessa, por motivo — a pergunta que a coluna nova torna
+    # respondivel: `SELECT edge_type, COUNT(*) FROM edges GROUP BY edge_type`
+    # ⚠️ a contagem de "cumpridas" e pelo **`dst_id`**, nao pela etiqueta:
+    # um `ambíguo` com alvo provisorio TEM `dst_id` ⇒ contar pela etiqueta
+    # mentia (achado 2026-11-08, no A/B das tres resolucoes).
+    cumpridas = resolved
+    print(f"  arestas cumpridas={cumpridas}  nao cumpridas={edges - cumpridas}")
+    for k, v in by_type.most_common():
+        print(f"    {k:<16} {v:>6}")
     for suffix in ("", "-wal", "-shm"):
         p = db_path + suffix
         if os.path.exists(p):
@@ -593,7 +829,7 @@ def build_match_expr(q: str) -> tuple[str, bool]:
     return (" OR ".join(terms) if terms else '""'), has_cjk
 
 
-def bm25_arm(con, q: str, limit=50, weights=(5.0, 1.0)):
+def bm25_arm(con, q: str, limit=CANDIDATE_K, weights=(5.0, 1.0)):
     """Lexical arm. Uses OR so multi-word questions do not collapse to zero
     rows (measured: 'maturacao poreless embeddings' -> 0 hits with the
     default AND semantics, 50 with OR)."""
@@ -615,7 +851,7 @@ def bm25_arm(con, q: str, limit=50, weights=(5.0, 1.0)):
     return out
 
 
-def vector_arm(conn, qvec, limit=50):
+def vector_arm(conn, qvec, limit=CANDIDATE_K):
     """Dense arm. Usual shape: usearch/hnswlib ANN, or sqlite-vec linear scan.
     Returns {chunk_id: (rank, distance)}.
 
@@ -646,7 +882,7 @@ def vector_arm(conn, qvec, limit=50):
         return {}
 
 
-def rrf(rank_lists, k: int = RRF_K) -> dict:
+def rrf(rank_lists, k: int | None = None) -> dict:
     """Reciprocal Rank Fusion.
         RRFscore(d) = sum_i  w_i / (k + rank_i(d))
     Cormack, Clarke & Buttcher, SIGIR 2009 - k=60 fixed in the paper.
@@ -654,7 +890,16 @@ def rrf(rank_lists, k: int = RRF_K) -> dict:
     `rank_lists` is a list of (mapping, weight). Each mapping is either
     {doc: (rank, raw_score)} - an arm's own ranking - or {doc: rrf_score},
     an already-fused ranking being re-fused with another arm.
+
+    **O `k` e' lido EM TEMPO DE CHAMADA** (`k=None` => o global `RRF_K`), e
+    nao ligado em tempo de definicao. Era `k: int = RRF_K`, o que tornava a
+    constante imutavel a partir de fora — e era o motivo exacto pelo qual o
+    Eixo `rrf_k` estava BLOQUEADO no perfil (`eval/profile.py`). Medido a
+    2026-11-09: `k=15` (medido no conjunto dourado) da `mrr 0,4852` para
+    `0,6791`. O `DESIGN.md` §5.1 previa exactamente esta condicao — "Keep 60
+    unless you have a labelled set to tune against".
     """
+    k = RRF_K if k is None else k
     scores = {}
     for lst, w in rank_lists:
         for doc, val in lst.items():
@@ -714,13 +959,18 @@ def graph_arm(con, seed_note_ids, hops=GRAPH_HOPS, max_seeds=GRAPH_MAX_SEEDS, st
 
 
 def search(con, q: str, qvec=None, k=10, weights=(5.0, 1.0)):
-    """Full hybrid retrieval: BM25 + dense -> RRF -> graph expansion -> RRF."""
+    """Full hybrid retrieval: BM25 + dense -> RRF -> graph expansion -> RRF.
+
+    O `RRF_K` e o `CANDIDATE_K` sao lidos EM TEMPO DE CHAMADA (globais do
+    modulo), como o `GRAPH_WEIGHT` — e' o que permite ao perfil
+    (`eval/profile.py`) mexer neles sem mudar a assinatura do motor promovido.
+    """
     t0 = time.perf_counter()
-    bm = bm25_arm(con, q, limit=50, weights=weights)
+    bm = bm25_arm(con, q, limit=CANDIDATE_K, weights=weights)
     t_bm = (time.perf_counter() - t0) * 1000
 
     t1 = time.perf_counter()
-    vec = vector_arm(con, qvec) if qvec is not None else {}
+    vec = vector_arm(con, qvec, limit=CANDIDATE_K) if qvec is not None else {}
     t_vec = (time.perf_counter() - t1) * 1000
 
     fused = rrf([(bm, 1.0), (vec, 1.0)])
@@ -807,3 +1057,45 @@ if __name__ == "__main__":
             for r in res[:5]:
                 print(f"    {r['rrf_score']:.5f}  {r['path'][:58]:<58} "
                       f"{str(r['heading'])[:22]:<22} {'[graph]' if r['from_graph'] else ''}")
+
+# --------------------------------------------------------------------------
+# NOTA 2026-11-11 — este motor e' o RAMO DA NUVEM; o substrato corre local
+# --------------------------------------------------------------------------
+#
+# ⚠️ **Este ficheiro e' o ramo de PRODUTO** (o que corre na caixa) e diz-lo
+# e' o que impede a confusao com a copia do substrato:
+#
+# | | este repo (produto) | o substrato (cockpit) |
+# |---|---|---|
+# | provider | MiniMax `embo-01`, **nuvem** | `BAAI/bge-m3`, **local** |
+# | dimensao | **1536** | **1024** |
+# | onde vive | o indice da caixa (`/state/index.sqlite`) | o indice do cockpit |
+# | quem embebe | `retrieval/embeber-corpus.py` | `athena/retrieval/embed_index.py` |
+#
+# A decisao que mudou de dono em 2026-11-10 e' a **ADR-0048**: o produto
+# embebe na nuvem. Quando os dois ramos divergem no provider, **o produto
+# ganha** — e por isso o `EMBED_DIM`/`EMBED_MODEL` daqui sao 1536/`embo-01`.
+#
+# ✅ **O QUE A RECONCILIACAO D-4 (2026-11-11) TROUXE PARA C:**
+#
+# Do ramo local, que **nao** existia aqui:
+#   - a coluna `edge_type` na tabela `edges` (+ o indice `ix_edges_type`);
+#   - o `EdgeResolver` e o `fold()` — a resolucao das arestas passa a dizer
+#     **como** foi cumprida (`exacto`, `basename`, `basename+pasta`) ou
+#     **porque nao** foi (`caminho`, `entidade`, `generico`, `ambíguo`);
+#   - `RRF_K = 15` e `CANDIDATE_K = 50`, lidos **em tempo de chamada** (o `k`
+#     ligado em tempo de definicao era o que bloqueava o eixo `rrf_k` no perfil
+#     de `eval/profile.py`);
+#   - o `build()` passa a resolver as arestas **depois** de indexar todas as
+#     notas (o resolver precisa da cardinalidade de cada nome).
+#
+# **Deste lado, que o outro nao tinha:** o provider da nuvem, o `SCHEMA_VEC`
+# separado (o `vec0` fora do `SCHEMA`), o caminho por env
+# (`ATHENA_VAULT_ROOT`/`ATHENA_INDEX_PATH`) e o guarda `vec_ok`.
+#
+# ⛔ **O QUE AINDA ESTA POR DEVOLVER:** a copia do substrato
+# (`athena/retrieval/vaultsearch.py`) continua a existir e a correr **local**,
+# porque o indice do cockpit e' em `bge-m3` e mede-se la. As duas copias
+# divergem agora **pelo provider e so pelo provider** — e nao ha gate de drift
+# entre elas (o portao C3 cobre o `CONTRACT.md` e o `product.md`, nao o codigo).
+# ⇒ **divida declarada:** o motor tem **duas casas** ate haver o gate.

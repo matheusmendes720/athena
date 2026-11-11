@@ -122,8 +122,8 @@
         },
         "level": {
           "type": "string",
-          "enum": ["mechanical", "semantic"],
-          "description": "QUEM verificou o verdict. 'mechanical' => os ids citados existem nos trechos (a citacao EXISTE, mas nada garante que sustente a frase). 'semantic' => um chunk SUSTENTA a frase. A mesma palavra nunca muda de significado: o registo diz sempre quem verificou."
+          "enum": ["mechanical", "semantic", "lexical"],
+          "description": "QUEM verificou o verdict. 'mechanical' => os ids citados existem nos trechos (a citacao EXISTE, mas nada garante que sustente a frase). 'semantic' => um chunk SUSTENTA a frase. 'lexical' => (acrescentado 2026-11-09) o suporte e' medido por PALAVRAS: a frase cita chunks e as palavras de conteudo dela estao neles, e nenhum numero dela falta nos chunks. E' mais forte que 'mechanical' (que so olha o id) e mais fraco que 'semantic' (que olha o sentido) — uma frase que PARAFRASEIA o chunk com outras palavras NAO passa. A mesma palavra nunca muda de significado: o registo diz sempre quem verificou."
         },
         "unsupported": { "type": "array", "items": { "type": "string" }, "description": "Frases sem chunk que as sustente." },
         "coverage": { "type": "number", "minimum": 0, "maximum": 1, "description": "Fracao das frases com chunk de suporte." },
@@ -143,7 +143,7 @@
     },
     "degraded": {
       "type": "array",
-      "items": { "type": "string", "enum": ["motor", "indice", "bm25", "dense", "graph", "llm", "grounding"] },
+      "items": { "type": "string", "enum": ["motor", "indice", "bm25", "dense", "graph", "llm", "grounding", "sanitizer"] },
       "description": "O COMPONENTE que degradou neste turno. Nao e o gatilho de auto-cura (esse e 'healing') e nao e o nivel de servico (esse vive no envelope, no CONTRATO §3)."
     },
     "healing": {

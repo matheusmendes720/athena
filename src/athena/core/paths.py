@@ -185,8 +185,46 @@ def notes_db_path() -> Path:
 
 
 def entities_db_path() -> Path:
-    """M4 — memoria de entidade/alias."""
+    """M4 — memoria de entidade/alias.
+
+    ⚠️ `ATHENA_ENTITY_DB` redirecciona-a, pela mesma razão que o journal tem
+    `ATHENA_TURN_JOURNAL`: **a suite nao escreve na memoria do dono**. Sem esta
+    válvula, um teste de `pipeline.run` leria (e ensinaria) aliases reais, e o
+    resultado do teste passaria a depender do que o dono aprendeu ontem.
+    """
+    import os
+
+    raw = os.environ.get("ATHENA_ENTITY_DB")
+    if raw:
+        return Path(raw)
     return memory_dir() / "entities.sqlite"
+
+
+def quality_state_path() -> Path:
+    """SH-4 — o streak da qualidade (estado de maquina, fora do git).
+
+    ⚠️ `ATHENA_QUALITY_STATE` redirecciona-o, pela mesma razão que o journal
+    tem `ATHENA_TURN_JOURNAL` e o M4 tem `ATHENA_ENTITY_DB`: **a suite nao
+    le nem escreve no estado do dono**. Sem esta valvula, um teste de
+    `/v1/ask` lia o streak real e o resultado passava a depender do que o
+    dono aconteceu na ultima janela — medido a 2026-11-09: um streak de 3
+    (deixado por uma prova ao vivo) fez dois testes falhar sem que nada
+    do codigo de retrieval tivesse mudado.
+
+    ⚠️ **A precedencia e' `ATHENA_STATE_DIR` primeiro.** O override geral
+    vence o especifico: quem aponta o estado para outro sitio (o pacote, a
+    CI, um teste) espera que o streak vá com ele — o estado e' um sitio,
+    nao dois.
+    """
+    import os
+
+    geral = os.environ.get(STATE_ENV)
+    if geral:
+        return Path(geral) / "health-quality.json"
+    raw = os.environ.get("ATHENA_QUALITY_STATE")
+    if raw:
+        return Path(raw)
+    return memory_dir() / "health-quality.json"
 
 
 def eval_cases_path() -> Path:

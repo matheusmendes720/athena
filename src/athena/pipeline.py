@@ -19,15 +19,15 @@ from __future__ import annotations
 import os
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from . import answer as answer_mod
-from . import intake
+from . import grounding, health, intake
 from .cite import evidence_of
 from .core import contracts, paths
-from .core.memory import PolicyStore, Turn, TurnsJournal
+from .core.memory import EntityMemory, PolicyStore, Turn, TurnsJournal
 from .planner import plan_for
 from .retrieve import retrieve
 
@@ -123,29 +123,90 @@ def _project_candidates(candidates: list[Any]) -> list[dict[str, Any]]:
 def _grounding(ans: answer_mod.Answer) -> dict[str, Any]:
     """O veredito, **com o nivel que o verificou**.
 
-    O grounding **mecanico** (o `grounded()`) prova que a citacao EXISTE —
-    nao que sustente a frase. O registo diz isso (`level: mechanical`), para
-    que a palavra `grounded` nunca mude de significado debaixo dos pes
-    (ADR-0040 D6).
-    """
-    valid = {p.id for p in ans.passages}
-    unsupported = [c for c in ans.cited if c not in valid]
-    coverage = (len(ans.cited) - len(unsupported)) / len(ans.cited) if ans.cited else 0.0
+    ⚠️ **2026-11-09 — o `coverage` mudou de significado, e o que estava errado
+    era o codigo, nao o schema.** O `turn.schema.json:129` sempre disse
+    *"Fracao das **frases** com chunk de suporte"*; esta funcao calculava
+    `citados_validos / citados` — a fracao das **citacoes** que apontam para
+    um id existente. Duas grandezas diferentes com o mesmo nome: um numero no
+    journal que respondia a outra pergunta. Agora o `coverage` vem do juiz por
+    frase (`grounding.judge`), e o `level` diz quem mediu (`lexical`).
 
-    if not ans.text:
-        verdict = "stuck"
-    elif ans.grounded:
-        verdict = "grounded"
-    else:
-        verdict = "ungrounded"
+    O grounding **mecanico** continua a existir dentro do juiz: uma citacao
+    para um `S9` inexistente derruba a frase. O que mudou e que ele deixou de
+    ser o unico criterio.
+    """
+    if not ans.verdict:
+        # o caminho de quem nao passou pelo juiz (um Answer construido a mao)
+        return {"verdict": "stuck", "level": grounding.LEVEL, "coverage": 0.0,
+                "unsupported": [], "replan_count": 0}
 
     return {
-        "verdict": verdict,
-        "level": "mechanical",
-        "coverage": round(coverage, 4),
-        "unsupported": unsupported,
-        "replan_count": 0,
+        "verdict": ans.verdict,
+        "level": grounding.LEVEL,
+        "coverage": round(float(ans.coverage), 4),
+        "unsupported": list(ans.unsupported),
+        "replan_count": int(ans.replan_count),
     }
+
+
+def _expanded(plan: Any) -> Any:
+    """O plano ampliado da AD-1: **mais trechos**, a mesma profundidade.
+
+    ⚠️ **O `hops` NAO sobe, e nao e esquecimento:** o `turn.schema.json` declara
+    `plan/hops` com `maximum: 1`, e a caminhada do grafo e' de profundidade
+    fixa (`graph.DEPTH`). Tentar `hops: 2` produzia um turno **invalido** — o
+    gate de contrato recusava-o e o turno nao entrava no journal (medido
+    2026-11-09). Quem manda e' o contrato: a AD-1 amplia `k`, nao a aritmetica
+    do grafo. ⛔ Se um dia a profundidade tiver de subir, sobe **primeiro** no
+    schema, com a razao escrita.
+    """
+    return replace(
+        plan,
+        k=max(int(getattr(plan, "k", 20)) * 2, 40),
+        reason=f"ad-1: re-consulta (plano ampliado de {getattr(plan, 'reason', '') or 'default'})",
+    )
+
+
+
+def _apply_aliases(question: str, res: Any, memory: Any = None) -> list[str]:
+    """M4 no caminho: um alias aprendido **fixa** a nota canónica à frente.
+
+    ⚠️ **Sem alias, isto não toca em nada** — e é de propósito: a suite de
+    avaliação mede o `recall_at_20` do motor, e um M4 vazio não pode mover um
+    único candidato (o fingerprint `033da0ba53dcb6bf` continua válido). O que
+    muda, quando o dono ensina um alias, é o **topo da lista** — não a lista.
+
+    A memória é **opcional** e best-effort: uma BD ilegível não derruba a busca
+    (o alias é uma ajuda, não uma dependência).
+    """
+    try:
+        mem = memory if memory is not None else EntityMemory(paths.entities_db_path())
+        alvos = mem.mentioned(question)
+    except Exception:  # a memória nunca derruba a recuperação
+        return []
+    if not alvos:
+        return []
+    ordem = {alvo: i for i, alvo in enumerate(alvos)}
+    res.candidates.sort(key=lambda c: ordem.get(getattr(c, "note", ""), len(ordem)))
+    return alvos
+
+
+def grounding_window(window: int = 50) -> dict[str, Any]:
+    """A `grounding_rate` da janela, lida do **journal** (SPEC-04, checkbox 4).
+
+    Best-effort: se o journal **nao se consegue ler**, devolve `{}` e o `/stats`
+    diz que nao ha janela. Um journal que existe e esta vazio devolve a janela
+    zerada (`judged: 0`) — "ninguem julgou ainda" e um facto, nao um erro, e a
+    mensagem do `/stats` distingue os dois casos.
+
+    Devolver 0% no primeiro caso seria pior do que nao devolver nada: o dono
+    leria "o gate reprovou tudo" quando o que houve foi "nao consegui ler".
+    """
+    try:
+        turns = TurnsJournal(journal_path()).read_all()
+    except Exception:  # a janela nunca derruba o comando
+        return {}
+    return grounding.rate(turns, window=window)
 
 
 def run(
@@ -156,6 +217,7 @@ def run(
     journal: TurnsJournal | None = None,
     index_path: Path | None = None,
     validate: bool = True,
+    heal: bool = False,
 ) -> Outcome:
     """Um turno, do inicio ao fim.
 
@@ -163,6 +225,11 @@ def run(
     real. O `validate`Liga a validacao de **INSTANCIA** contra o
     `turn.schema.json` — sem ela, um Turn invalido entra no registo em
     silencio (o DRIFT D-1).
+
+    O `heal` liga os detectores de auto-cura (SPEC-06) e escreve as superficies
+    doentes em `Turn.healing`. Desligado por omissao porque o SH-1 caminha o
+    vault: **761 ms** medidos com `scandir` num vault no Drive, e um turno nao
+    paga isso sem ser pedido. A env `ATHENA_HEALTH=1` liga-o globalmente.
     """
     started = time.perf_counter()
 
@@ -175,10 +242,29 @@ def run(
 
     # 3 · a recuperacao (o motor; degrada em vez de quebrar)
     res = retrieve(question, plan, index_path=index_path)
+    # 3b · M4 — o alias aprendido fixa a nota canonica a frente (SPEC-05)
+    alvos = _apply_aliases(question, res)
+    if alvos:
+        plan = replace(plan, reason=f"{plan.reason} · m4: {len(alvos)} alias")
 
     # 4 · a sintese + o grounding (a MESMA regra nas duas superficies)
     psg = answer_mod.passages(res.candidates)
     synth = answer_mod.answer(question, psg, degraded=list(res.degraded), llm=llm)
+
+    # 4b · AD-1 — a re-consulta. Se o gate nao conseguiu sustentar a resposta
+    # com este plano, o plano e' AMPLIADO uma vez e a pergunta volta ao motor.
+    # Sem isto, "a primeira query ruim vira a resposta" (SPEC-04, o caso 3).
+    replan_count = 0
+    while (synth.verdict == grounding.Verdict.NEEDS_MORE.value
+           and replan_count < grounding.MAX_REPLAN):
+        replan_count += 1
+        plan = _expanded(plan)
+        res = retrieve(question, plan, index_path=index_path)
+        if _apply_aliases(question, res):
+            plan = replace(plan, reason=f"{plan.reason} · m4")
+        psg = answer_mod.passages(res.candidates)
+        synth = answer_mod.answer(question, psg, degraded=list(res.degraded),
+                                  llm=llm, replan_count=replan_count)
 
     # 5 · o turno
     j = journal if journal is not None else TurnsJournal(journal_path())
@@ -192,6 +278,19 @@ def run(
     for d in list(res.degraded) + list(synth.degraded):
         if d not in degraded:
             degraded.append(d)
+
+    # 5b · o gatilho de auto-cura (SPEC-06). Opcional pelo custo: o SH-1
+    # caminha o vault, e um vault no Drive cobra isso no turno. `heal=True`
+    # ou `ATHENA_HEALTH=1` liga-o; sem isso o Turn regista `healing: []`, que
+    # e' a verdade ("nao foi medido"), nao um rotulo inventado.
+    #
+    # ⚠️ **2026-11-09 (Fase 2b):** `heal_all()` nao e' so detetar — e' detectar,
+    # **reparar** e **re-medir**. O `healing` leva as superficies que ficaram
+    # doentes **depois** do reparo: uma superficie que o reparo curou nao
+    # aparece, porque o dono nao tem de ver uma falha que ja' nao existe.
+    healing_labels: list[str] = []
+    if heal or os.environ.get("ATHENA_HEALTH") == "1":
+        healing_labels = health.healing_labels(health.heal_all())
 
     turn = Turn(
         turn_id=j.next_turn_id(),
@@ -223,22 +322,35 @@ def run(
             "embed_calls": 0,
         },
         degraded=degraded,
-        # o gatilho de auto-cura: as 4 superficies SH-1..SH-4 nao existem ainda
-        # (`health.detect()` levanta NotImplementedError) ⇒ a lista e vazia,
-        # e o registo diz a verdade em vez de inventar um rotulo.
-        healing=[],
+        # o gatilho de auto-cura (SPEC-06): as superficies que os detectores
+        # acharam doentes. Vem vazio quando `heal=False` (o default), porque o
+        # SH-1 caminha o vault — 761 ms medidos com `scandir` num vault no
+        # Drive — e um turno nao paga isso sem ser pedido. `ATHENA_HEALTH=1`
+        # liga-o sem mudar a assinatura de quem chama.
+        healing=healing_labels,
     )
-
     # 6 · a validacao de INSTANCIA (a que nunca tinha chamador)
     schema_errors: list[str] = []
     if validate:
         schema_errors = contracts.validate_turn_instance(turn.to_dict())
         if schema_errors:
             # um Turn invalido NAO entra no registo: o gate leria lixo
+            #
+            # ⚠️ 2026-11-09 — este caminho nao projectava as fontes nem os
+            # bracos: o envelope dizia `candidates: []` com um Turn de 40
+            # candidatos dentro (o `as_envelope_data` le `self.sources`, que
+            # ficava no default). O envelope e uma **projeccao** do Turn; uma
+            # projeccao que perde campos mente. Passam a ir os dois.
             return Outcome(
                 turn=turn, answer=synth, degraded=["contrato"],
                 written=False, write_error="turn invalido contra o turn.schema.json",
                 schema_errors=schema_errors,
+                arms_used=list(res.arms_used),
+                sources=[
+                    {"note": c.note, "fused": c.fused, "snippet": c.snippet,
+                     "heading": c.heading, "evidence_hash": c.evidence_hash}
+                    for c in res.candidates
+                ],
             )
 
     # 7 · o journal — best-effort. A resposta ja saiu; aqui so se REGISTA.

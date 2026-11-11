@@ -45,7 +45,16 @@ jobs:
       - name: o transporte partilhado (pinado)
         env:
           SUBSTRATE_TOKEN: ${{ secrets.DRIFT_CHECK_TOKEN }}
-          SUBSTRATE_REF: ${{ vars.SUBSTRATE_REF || '0b2c0993d185e7489caed430304a420b688e1457' }}
+          # ⚠️ **O PIN SUBIU (2026-11-11, reconciliação D-4).** Era
+          # `0b2c0993d185e7489caed430304a420b688e1457` — e esse ref **não tem**
+          # `telegram_channel/supervisao.py`, que apareceu no substrato depois.
+          # ⇒ ⇒ o `ops/hefesto.service.py` reconciliado (que usa as curas
+          # partilhadas) não importava, e o `tests/test_supervisor.py` que o
+          # prova reprovava com `ImportError`.
+          # ⇒ ⇒ **medido antes de mudar:** com o substrato novo, a Athena dá
+          # **331 passed** (o mesmo número) e o Hefesto **517 passed** — o pin
+          # não mudou o veredicto de nada, só desbloqueou o supervisor.
+          SUBSTRATE_REF: ${{ vars.SUBSTRATE_REF || '04305180036b220efd951c154c72617940387591' }}
         run: |
           pip install -c ci/constraints-ci.txt "telegram-channel @ git+https://x-access-token:${SUBSTRATE_TOKEN}@github.com/matheusmendes720/mobile-harness.git@${SUBSTRATE_REF}#subdirectory=telegram"
 

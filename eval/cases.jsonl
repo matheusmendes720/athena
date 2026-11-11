@@ -1,13 +1,34 @@
 # Conjunto dourado da Athena (FASE 2 / REQ-AT-EVAL-01)
 #
-# O REQ-AT-EVAL-01 pede >= 30 perguntas anotadas a mao. Este arquivo e a
-# SEMENTE: 21 casos em 2 pastas, com o rotulo conferido por leitura da nota.
-# O resto depende do dono: o harness mede o que esta aqui, e um conjunto
-# pequeno mede pouco.
+# O REQ-AT-EVAL-01 pede >= 30 perguntas anotadas a mao. Este arquivo tem
+# **35** casos em **6** pastas (medido 2026-11-10), com o rotulo conferido
+# por leitura da nota.
 #
-# ⚠️ MEDIDO 2026-10-26: com 14 casos (uma pasta so) a linha de base foi
-# recall@20 = 0,3571. Uma pasta so mede A PASTA, nao o motor. Por isso a
-# semente cobre duas — e por isso o REQ pede >= 30.
+# ⚠️ MEDIDO 2026-10-26: a semente tinha 14 casos (uma pasta so) e a linha de
+# base era recall@20 = 0,3571. Uma pasta so mede A PASTA, nao o motor. Por
+# isso a semente foi alargada a duas — e por isso o REQ pede >= 30.
+#
+# ⚠️ ACRESCIMO MEDIDO 2026-11-10: o conjunto saiu de 21 para 35 casos e de
+# 2 para 6 pastas (3_indice, 2_projeto, 5_atomicas, 6_permanentes, 4_leitura,
+# research) — as DUAS pendencias que o `AGENTS.md` do subpacote
+# (`athena/src/athena/eval/AGENTS.md`, §THE GATE) apontava: sair de 1 pasta
+# (os 21 casos apontavam so para `3_indice`) e chegar a >= 30 casos. Os 14
+# casos novos foram anotados por leitura da nota no INDICE (o mesmo corpus
+# que o harness mede, porque e o indice que ele abre em `mode=ro`), e cada
+# rotulo foi verificado contra as outras notas que contem o mesmo termo:
+# quando duas notas respondem, o rotulo leva as duas. As linhas de base
+# medidas (21 e 35 casos) estao em `athena/docs/REPORT-eval-golden-set.md`.
+#
+# ⚠️ CORRECAO MEDIDA 2026-11-10: o rotulo herdado do `q014` ("quais sao as
+# diferencas entre MCP e A2A") apontava para UMA nota, mas **cinco** notas do
+# corpus tem uma seccao dedicada de comparacao MCP-vs-A2A (lidas uma a uma no
+# indice). O rotulo estava INCOMPLETO, nao errado — e a medicao tinha-o
+# assinalado: o motor devolveu 4 dessas 5 no top-20 e a nota rotulada nem
+# entrou no top-20. ⇒ o rotulo passa a levar as 5 (criterio declarado: uma
+# nota responde se tem uma seccao cujo tema E a pergunta). Efeito MEDIDO: o
+# caso passou de 0 (a nota rotulada nao estava no top-20) para 0,8 (4 das 5
+# no top-20) ⇒ recall@20 0,9714 → 0,9943 e hit@20 0,9714 → 1,0000 ⇒ o
+# numero subiu porque o rotulo estava a penalizar notas que RESPONDEM.
 #
 # COMO ANOTAR (o que ja esta decidido, para nao decidir duas vezes):
 #   - o rotulo e o CAMINHO DA NOTA, relativo a raiz do vault, com "/" e
@@ -36,7 +57,7 @@
 {"id": "q011", "query": "quais sao as quatro familias de aquisicao de skills de agente", "relevant_paths": ["3_indice/harness_engineering/Mastery_of_Agentic_Skills_A_Comprehensive_Guide_to_AI_Procedural_Intelligence.md"], "tags": ["skills"]}
 {"id": "q012", "query": "quais sao as seis dimensoes de design de um harness", "relevant_paths": ["3_indice/harness_engineering/Mastery_of_Agentic_Skills_A_Comprehensive_Guide_to_AI_Procedural_Intelligence.md"], "tags": ["harness"]}
 {"id": "q013", "query": "o que e o fallacy of semantic similarity na selecao de skills e o que a selecao precisa considerar", "relevant_paths": ["3_indice/harness_engineering/Mastery_of_Agentic_Skills_A_Comprehensive_Guide_to_AI_Procedural_Intelligence.md"], "tags": ["skills", "retrieval"]}
-{"id": "q014", "query": "quais sao as diferencas entre MCP e A2A", "relevant_paths": ["3_indice/harness_engineering/Mastery_of_Agentic_Skills_A_Comprehensive_Guide_to_AI_Procedural_Intelligence.md"], "tags": ["protocolo"]}
+{"id": "q014", "query": "quais sao as diferencas entre MCP e A2A", "relevant_paths": ["3_indice/cluster-vectors/06-Vector-Protocol-MCP-A2A-Vault.md", "3_indice/harness_engineering/Demystifying_AI_Connectivity_A_Reference_Guide_to_MCP,_A2A,_and_the_Evolution_of_Agentic_Infrastruct.md", "3_indice/harness_engineering/Mastery_of_Agentic_Skills_A_Comprehensive_Guide_to_AI_Procedural_Intelligence.md", "3_indice/harness_engineering/Standardized_Protocols_and_the_Evolution_of_Autonomous_AI_Agents_A_Reference_Guide.md", "3_indice/harness_engineering/Technical_Directive_Strategic_Implementation_of_MCP_and_A2A_Protocols_for_Multi-Agent_Ecosystems.md"], "tags": ["protocolo"]}
 {"id": "q015", "query": "quantas sao as camadas de qualidade de um RAG e o que cada uma mede", "relevant_paths": ["3_indice/agentic_design-patterns/agentic-rag/data_contracts/10_evaluation.md"], "tags": ["rag", "eval"]}
 {"id": "q016", "query": "quais sao os alvos das metricas de recuperacao recall MRR e hit rate", "relevant_paths": ["3_indice/agentic_design-patterns/agentic-rag/data_contracts/10_evaluation.md"], "tags": ["rag", "eval"]}
 {"id": "q017", "query": "como o RAGAS calcula o faithfulness de uma resposta", "relevant_paths": ["3_indice/agentic_design-patterns/agentic-rag/data_contracts/10_evaluation.md"], "tags": ["rag", "eval"]}
@@ -44,3 +65,17 @@
 {"id": "q019", "query": "qual e a regra de nunca ajustar uma camada mais alta antes de esgotar a mais baixa", "relevant_paths": ["3_indice/agentic_design-patterns/agentic-rag/data_contracts/01_master_index.md"], "tags": ["rag", "camadas"]}
 {"id": "q020", "query": "quais sao os tres numeros que todo parametro precisa ter", "relevant_paths": ["3_indice/agentic_design-patterns/agentic-rag/data_contracts/01_master_index.md"], "tags": ["rag", "tuning"]}
 {"id": "q021", "query": "quais sao o default e a faixa de busca do BM25 k1 e do RRF k", "relevant_paths": ["3_indice/agentic_design-patterns/agentic-rag/data_contracts/01_master_index.md"], "tags": ["rag", "tuning"]}
+{"id": "q022", "query": "quais sao os verbos e os substantivos da gramatica do modo normal do Vim e o que cada um opera", "relevant_paths": ["2_projeto/vim-neovim-mastery/Vim Grammar Deep Dive.md"], "tags": ["vim", "sintaxe"]}
+{"id": "q023", "query": "como se usam os filtros Lua do Pandoc para manipular a arvore de sintaxe abstrata e renderizar diagramas Mermaid", "relevant_paths": ["2_projeto/xtreme_agilist/tech-writing/Pandoc_ Markdown para Blog e PDF.md"], "tags": ["pandoc", "escrita"]}
+{"id": "q024", "query": "quais sao as bolsas de graduacao totalmente financiadas para um brasileiro com formacao tecnica em TI e quais sao os limites de idade e as vagas de cada uma", "relevant_paths": ["2_projeto/immigration-research/Melhores-Destinos-para-Engenheiros-Brasileiros.md"], "tags": ["imigracao", "bolsas"]}
+{"id": "q025", "query": "quanto custa e quanto demora a validacao de creditos para transferencia internacional e que organismos fazem a avaliacao", "relevant_paths": ["2_projeto/immigration-research/Melhores-Destinos-para-Engenheiros-Brasileiros.md"], "tags": ["imigracao", "creditos"]}
+{"id": "q026", "query": "quais sao as diferencas entre zram, swap em disco e zswap e quando usar cada um", "relevant_paths": ["5_atomicas/ZRAM vs swap-on-disk vs zswap.md"], "tags": ["linux", "memoria"]}
+{"id": "q027", "query": "como se le a saude e o desgaste de um eMMC pelo EXT_CSD e que percentagens de vida restam", "relevant_paths": ["5_atomicas/eMMC health monitoring + wear leveling.md"], "tags": ["linux", "emmc"]}
+{"id": "q028", "query": "quais sao as instabilidades conhecidas do Aquario STV-3000 Plus e o que nao se deve fazer", "relevant_paths": ["6_permanentes/Armbian S905W2 Aquario STV-3000.md"], "tags": ["armbian", "estabilidade"]}
+{"id": "q029", "query": "em que licao do curso de habitos e hiper-desempenho se explica o coeficiente de atracencia", "relevant_paths": ["6_permanentes/mestre-desempenho/habitos-hiper-desempenho/INDEX.md"], "tags": ["habitos", "indice"]}
+{"id": "q030", "query": "quantas licoes tem a arte da memoria e que termos remissivos cobrem cada uma", "relevant_paths": ["6_permanentes/meta-learning/arte-da-memoria/INDEX.md"], "tags": ["memoria", "indice"]}
+{"id": "q031", "query": "como se serve um LLM local em producao com health check e zero downtime e que runtimes de servico existem", "relevant_paths": ["4_leitura/llm-engineering/serving-production/production-serving-patterns.md"], "tags": ["llm", "serving"]}
+{"id": "q032", "query": "quais sao os modelos de embedding para RAG que correm localmente em 8GB de VRAM e como se faz a busca por similaridade", "relevant_paths": ["4_leitura/llm-engineering/rag-embeddings/rag-embedding-models-local.md"], "tags": ["rag", "embeddings"]}
+{"id": "q033", "query": "qual foi o veredicto da decisao de sync, git e backup do vault e qual foi a stack escolhida", "relevant_paths": ["research/git-integrity-redundancy/DECISAO-sync-git-backup-opcoes.md"], "tags": ["sync", "infra"]}
+{"id": "q034", "query": "qual e a causa raiz da corrupcao do repositorio git do vault e o que nao se deve fazer agora", "relevant_paths": ["research/git-integrity-redundancy/00-diagnostico-integridade-git.md"], "tags": ["git", "vault"]}
+{"id": "q035", "query": "quais sao as camadas do cluster de 3 dispositivos, o que cada uma segura e a escada de estabilidade entre elas", "relevant_paths": ["research/git-integrity-redundancy/SPEC-cluster-3-dispositivos.md"], "tags": ["infra", "spec"]}

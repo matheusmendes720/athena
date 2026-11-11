@@ -11,7 +11,9 @@ moldaram este modulo:
   `notes.path`**, reusando o criterio de `athena/src/athena/applicability.py`;
 - o `scope.mode` do contrato e `"runtime"` ("nunca lista fixa de pastas") —
   por isso o prefixo vem da **requisicao**, nao do indice;
-- 36% das arestas estao **penduradas** (`dst_id IS NULL`): o grafo e mais
+- 19,1% das arestas estao **penduradas** (`dst_id IS NULL`; medido 2026-11-08:
+  2.528 de 13.249) e cada uma diz **porque** nao se cumpriu
+  (`edges.edge_type`): o grafo e mais
   ralo que os wikilinks, e o export diz so o que o indice **resolve**.
 
 **O indice nunca e reescrito** — o mesmo `mode=ro` do retrieve

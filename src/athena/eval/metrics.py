@@ -92,10 +92,27 @@ class Metric:
 
 
 #: PRIMARY — podem melhorar. Substituem a "recompensa escalar" do RL.
+#:
+#: ⛔ **RATIFICADO pelo dono em 2026-11-10** contra o conjunto dourado de
+#: **35 casos** (`athena/eval/cases.jsonl`, `case_set_hash` = `860a357a1dfff0d1`),
+#: medido no índice com `chunking_fingerprint` = `0da5a544e2262129`.
+#:
+#: Os alvos são os **valores medidos**, não os arredondados:
+#:
+#: | métrica | medido (exacto) | arredondado | porquê não o arredondado |
+#: |---|---|---|---|
+#: | `recall_at_20` | `0.9942857142857142` (34,8/35) | 0,9943 | **0,9943 > medido** — o portão reprovaria uma métrica que CUMPRE o contrato |
+#: | `mrr` | `0.7203327228327229` | 0,7203 | o arredondado é menor; punia um empate técnico |
+#: | `hit_rate_at_20` | `1.0` | 1,0000 | todos os 35 casos acertam |
+#:
+#: O `REQ-AT-EVAL-02` continua a definir o **piso** do requisito (0,80 · 0,65 ·
+#: 0,95). O portão passou a exigir o **medido**: a partir de agora uma alteração
+#: ao motor tem de manter estes números, e lowered-los passa a ser um acto
+#: explícito — um commit que diz porquê — e não um efeito colateral.
 PRIMARY: tuple[Metric, ...] = (
-    Metric("recall_at_20", +1, target=0.80),
-    Metric("mrr", +1, target=0.65),
-    Metric("hit_rate_at_20", +1, target=0.95),
+    Metric("recall_at_20", +1, target=0.9942857142857142),
+    Metric("mrr", +1, target=0.7203327228327229),
+    Metric("hit_rate_at_20", +1, target=1.0),
 )
 
 #: GUARDRAIL — nao podem regredir alem da tolerancia.
@@ -225,13 +242,22 @@ class ScoreVector:
 
     # -- apresentacao -----------------------------------------------------
     def render(self) -> str:
-        """Uma linha por metrica, com o alvo quando existe."""
+        """Uma linha por metrica, com o alvo quando existe.
+
+        Valor e alvo aparecem **com a mesma precisao** (6 algarismos
+        significativos). Com 2 casas, o alvo ratificado de recall
+        (0,9942857142857142) aparecia como "alvo >= 0.99" ao lado de uma
+        medicao de "0.9943" — e nao se via se o contrato era cumprido. Com
+        6 algarismos nos DOIS lados, "0.994286 >= 0.994286" le-se como
+        cumprido e "0.994286 >= 0.9943" le-se como falhado, que e' o que
+        acontece.
+        """
         lines: list[str] = []
         for m in ALL_METRICS:
             val = self.get(m.name)
-            tgt = f"  alvo >= {m.target:.2f}" if m.target is not None else ""
+            tgt = f"  alvo >= {m.target:.6g}" if m.target is not None else ""
             arrow = ">" if m.direction > 0 else "<"
-            lines.append(f"  {m.name:<18} {val:>9.4f}{tgt}")
+            lines.append(f"  {m.name:<18} {val:>9.6g}{tgt}")
         if self.arms_used:
             lines.append(f"  {'bracos':<18} {', '.join(self.arms_used)}")
         if self.degraded:

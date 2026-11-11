@@ -21,8 +21,8 @@
       "properties": {
         "graph_max_seeds": { "type": "integer", "minimum": 1, "maximum": 12, "description": "Teto de notas-semente. Medido: 12." },
         "graph_max_notes": { "type": "integer", "minimum": 1, "maximum": 40, "description": "Teto de expansao total. Medido: 40 (sem ele, um hub puxou 142)." },
-        "rrf_k": { "type": "integer", "minimum": 1, "description": "Constante do RRF. Cormack et al. fixaram 60 no piloto e nao mexeram." },
-        "candidate_k": { "type": "integer", "minimum": 1, "maximum": 200 }
+        "rrf_k": { "type": "integer", "minimum": 1, "description": "Constante do RRF. Cormack et al. fixaram 60 no piloto. ⚠️ **O 15 foi medido no RAMO LOCAL (2026-11-09):** 21 casos recall 0,9921 / mrr 0,6791 / hit_rate 1,0000; 35 casos recall 0,9943 / mrr 0,7203 / hit_rate 1,0000. ⚠️ **O PRODUTO mediu o seu (2026-11-11):** indice do produto (1.321 notas, braco denso DESLIGADO — declarado em `ci/dense-arm.json`), 35 casos ⇒ recall@20 0,4171 / mrr 0,36762 / hit@20 0,4286; a curva é plana em recall (o k move o mrr, nao o recall) — o 15 fica na plateau. ⇒ os numeros do local NAO se transpoem: o braco denso é o que falta. O DESIGN.md §5.1 previa a condicao: 'Keep 60 unless you have a labelled set to tune against'." },
+        "candidate_k": { "type": "integer", "minimum": 1, "maximum": 200, "description": "Candidatos por braco (bm25 e denso). Medido: 50. Os candidatos por braco sao o topo-50 de cada ranking antes da fusao." }
       }
     }
   },

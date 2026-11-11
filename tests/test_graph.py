@@ -17,7 +17,14 @@ from athena import graph
 
 
 def _mini_index(path: Path) -> None:
-    """Um indice com 3 notas e 2 arestas resolvidas + 1 pendurada."""
+    """Um indice com 3 notas e 2 arestas resolvidas + 1 pendurada.
+
+    O schema espelha o **indice vivo**: `edges` tem 5 colunas desde
+    2026-11-08 (`edge_type` — o motivo da promessa). O export nao le a
+    coluna: ve-se em `test_export_com_indice_antigo`, que prova que um
+    indice de 4 colunas (o anterior, ainda em producao no servidor ate ao
+    reindex) continua a exportar.
+    """
     con = sqlite3.connect(path)
     con.executescript("""
         CREATE TABLE notes (
@@ -26,7 +33,7 @@ def _mini_index(path: Path) -> None:
           n_chunks INTEGER DEFAULT 0, content_hash TEXT);
         CREATE TABLE edges (
           src_id INTEGER NOT NULL, dst_raw TEXT NOT NULL, dst_id INTEGER,
-          dst_norm TEXT NOT NULL);
+          dst_norm TEXT NOT NULL, edge_type TEXT NOT NULL);
     """)
     con.executemany(
         "INSERT INTO notes (id, path, title, mtime, fm_values) VALUES (?,?,?,?,?)",
@@ -37,11 +44,11 @@ def _mini_index(path: Path) -> None:
         ],
     )
     con.executemany(
-        "INSERT INTO edges (src_id, dst_raw, dst_id, dst_norm) VALUES (?,?,?,?)",
+        "INSERT INTO edges (src_id, dst_raw, dst_id, dst_norm, edge_type) VALUES (?,?,?,?,?)",
         [
-            (1, "Dois", 2, "dois"),
-            (1, "Pendurado", None, "pendurado"),
-            (3, "Um", 1, "um"),
+            (1, "Dois", 2, "dois", "exacto"),
+            (1, "Pendurado", None, "pendurado", "entidade"),
+            (3, "Um", 1, "um", "exacto"),
         ],
     )
     con.commit()
@@ -107,3 +114,38 @@ def test_o_payload_valida_contra_o_schema(index_path):
     )
     payload = graph.export("2_projeto", index_path=index_path).payload
     jsonschema.validate(payload, schema)
+
+
+def test_export_com_indice_antigo_sem_edge_type(tmp_path):
+    """Um indice de **4 colunas** (o anterior ao reindex) ainda exporta.
+
+    A coluna `edge_type` entrou no indice em 2026-11-08, mas o servidor
+    pode ter o indice antigo ate ao reindex ⇒ o export nao pode depender
+    dela. O contrato `graph-export.v1` fica **igual**: a coluna nova vive
+    no indice, nao no contrato.
+    """
+    path = tmp_path / "antigo.sqlite"
+    con = sqlite3.connect(path)
+    con.executescript("""
+        CREATE TABLE notes (
+          id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, title TEXT NOT NULL,
+          bytes INTEGER, mtime REAL, frontmatter TEXT, fm_keys TEXT, fm_values TEXT,
+          n_chunks INTEGER DEFAULT 0, content_hash TEXT);
+        CREATE TABLE edges (
+          src_id INTEGER NOT NULL, dst_raw TEXT NOT NULL, dst_id INTEGER,
+          dst_norm TEXT NOT NULL);
+    """)
+    con.executemany(
+        "INSERT INTO notes (id, path, title, mtime, fm_values) VALUES (?,?,?,?,?)",
+        [(1, "2_projeto/um.md", "Um", 1792285618.0, None)],
+    )
+    con.executemany(
+        "INSERT INTO edges (src_id, dst_raw, dst_id, dst_norm) VALUES (?,?,?,?)",
+        [(1, "Dois", None, "dois")],
+    )
+    con.commit()
+    con.close()
+
+    payload = graph.export("2_projeto", index_path=path).payload
+    assert payload["version"] == "graph-export.v1"
+    assert payload["edges"] == []

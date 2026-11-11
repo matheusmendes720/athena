@@ -130,6 +130,45 @@ def _cmd_gate(args: argparse.Namespace) -> int:
     return 0 if rep.ok else 1
 
 
+def _cmd_alias(args: argparse.Namespace) -> int:
+    """M4 — o dono ensina, esquece e lista os aliases (SPEC-05).
+
+    `alias learn "o vault" 3_indice/00_INDICE.md` · `alias forget "o vault"` ·
+    `alias list`. A remoção **não apaga** a linha: escreve um tombstone (a
+    memória é append-only), e o comando diz isso em vez de fingir um DELETE.
+    """
+    from .core.memory import EntityMemory
+
+    mem = EntityMemory(paths.entities_db_path())
+    acao = getattr(args, "alias_cmd", None)
+
+    if acao == "learn":
+        try:
+            mem.learn(args.alias, args.target)
+        except ValueError as exc:
+            print(f"nao aprendi: {exc}", file=sys.stderr)
+            return 2
+        print(f"alias `{EntityMemory.fold(args.alias)}` -> `{args.target}`")
+        print(f"  em {mem.path}")
+        return 0
+
+    if acao == "forget":
+        if not mem.forget(args.alias):
+            print(f"nao havia alias `{EntityMemory.fold(args.alias)}`", file=sys.stderr)
+            return 1
+        print(f"esquecido: `{EntityMemory.fold(args.alias)}` (tombstone gravado)")
+        return 0
+
+    vivos = mem.entries()
+    if not vivos:
+        print(f"nenhum alias aprendido ({mem.path})")
+        return 0
+    largura = max(len(e["alias"]) for e in vivos)
+    for e in vivos:
+        print(f"{e['alias']:<{largura}}  ->  {e['target']}  [{e['source']} {e['ts'][:10]}]")
+    return 0
+
+
 def _cmd_paths(args: argparse.Namespace) -> int:
     print(f"repo        {paths.repo_root()}")
     print(f"vault       {paths.vault_root()}")
@@ -239,6 +278,20 @@ def build_parser() -> argparse.ArgumentParser:
 
     pa = sub.add_parser("paths", help="mostra os caminhos resolvidos")
     pa.set_defaults(func=_cmd_paths)
+
+    # M4 — o alias aprendido, na mao do dono (SPEC-05). Sem esta superficie a
+    # memoria so teria escritor dentro de um teste.
+    al = sub.add_parser("alias", help="M4: os aliases aprendidos (learn/forget/list)")
+    alsub = al.add_subparsers(dest="alias_cmd")
+    all_ = alsub.add_parser("learn", help='aprende `alias` -> `nota`')
+    all_.add_argument("alias")
+    all_.add_argument("target")
+    all_.set_defaults(func=_cmd_alias)
+    alf = alsub.add_parser("forget", help="esquece um alias (tombstone, nao DELETE)")
+    alf.add_argument("alias")
+    alf.set_defaults(func=_cmd_alias)
+    als = alsub.add_parser("list", help="lista os aliases vivos")
+    als.set_defaults(func=_cmd_alias)
 
     gt = sub.add_parser("gate", help="o portao da memoria (A-1, A-2, A-4)")
     gt.add_argument("--json", action="store_true")

@@ -131,3 +131,50 @@ def test_o_caminho_padrao_tem_o_que_o_motor_usa():
     assert p.graph_max_seeds == 12
     assert p.graph_max_notes == 40
     assert p.top_k == 20
+    # MEDIDO 2026-11-09: k=15 (medido no conjunto dourado) levou o mrr de
+    # 0,4852 para 0,6791 e o hit_rate de 0,9048 para 1,0000.
+    assert p.rrf_k == 15
+    assert p.candidate_k == 50
+
+
+def test_o_rrf_k_foi_desbloqueado_e_o_motor_le_em_tempo_de_chamada():
+    """O `rrf_k` estava BLOQUEADO porque `rrf(rank_lists, k=RRF_K)` ligava o k
+    em TEMPO DE DEFINICAO — mudar o global do modulo nao mudava nada.
+
+    Agora o k le-se em tempo de CHAMADA (como o `GRAPH_WEIGHT`), e por isso
+    o Eixo do perfil deixou de estar bloqueado. O `DESIGN.md` §5.1 previa a
+    condicao exacta: *"Keep 60 unless you have a labelled set to tune
+    against"* — e o conjunto dourado ja existe.
+    """
+    from athena.eval.measure import apply_profile, load_engine
+
+    engine = load_engine()
+    assert engine is not None, "o motor nao carregou"
+
+    eixo = next(k for k in ACTION_SPACE if k.name == "rrf_k")
+    assert eixo.tunable, "o rrf_k voltou a estar bloqueado — e' o que media o mrr"
+
+    apply_profile(engine, TuningProfile())
+    assert engine.RRF_K == 15
+    assert engine.CANDIDATE_K == 50
+
+    # o motor LE o global: mudar o global muda o score
+    engine.RRF_K = 15
+    com_15 = engine.rrf([({1: (1, 0.0)}, 1.0)])[1]
+    engine.RRF_K = 60
+    com_60 = engine.rrf([({1: (1, 0.0)}, 1.0)])[1]
+    assert com_15 != com_60, "o k continua ligado em tempo de definicao"
+
+
+def test_o_candidate_k_e_o_que_o_contrato_ja_declara():
+    """`policy.schema.json` -> `globals.candidate_k` (max 200) ja existia e
+    NINGUEM o lia. Agora e' uma constante do motor lida em tempo de chamada."""
+    from athena.eval.measure import apply_profile, load_engine
+
+    engine = load_engine()
+    apply_profile(engine, TuningProfile())
+    assert engine.CANDIDATE_K == 50
+
+    eixo = next(k for k in ACTION_SPACE if k.name == "candidate_k")
+    assert eixo.tunable
+    assert 200 in eixo.candidates, "a faixa do contrato (max 200) tem de estar"

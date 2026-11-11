@@ -95,12 +95,47 @@ def test_dominancia_contra_none_e_true():
 
 
 def test_alvos_do_req_at_eval_02():
+    """O piso do REQ-AT-EVAL-02 (0,80 · 0,65 · 0,95) nao cumpre mais o portao.
+
+    O piso continua a ser o piso do requisito — mas o portao foi elevado ao
+    valor medido em 2026-11-10. O que o requisito pede e o que o portao
+    exige sao coisas diferentes, e o segundo e mais apertado.
+    """
     baixo = _scores(recall=0.5, mrr_v=0.5, hit=0.8)
     assert not baixo.meets_targets()
     assert baixo.missing_targets() == ["recall_at_20", "mrr", "hit_rate_at_20"]
-    alvo = _scores(recall=0.80, mrr_v=0.65, hit=0.95)
-    assert alvo.meets_targets()
-    assert alvo.missing_targets() == []
+    piso = _scores(recall=0.80, mrr_v=0.65, hit=0.95)
+    assert not piso.meets_targets()
+    assert piso.missing_targets() == ["recall_at_20", "mrr", "hit_rate_at_20"]
+
+
+def test_alvos_ratificados_pelo_dono_em_2026_11_10():
+    """O contrato ratificado: o portao exige o MEDIDO, nao o piso do REQ.
+
+    Medido contra o conjunto de 35 casos (`athena/eval/cases.jsonl`,
+    `case_set_hash` = 860a357a1dfff0d1) no indice com chunking
+    `0da5a544e2262129`.
+
+    Este teste existe para que baixar o contrato seja um ACTO: tem de falhar
+    aqui, num commit que diz porque, e nao passar em silencio porque alguem
+    mexeu no motor.
+    """
+    from athena.eval.metrics import PRIMARY
+
+    alvos = {m.name: m.target for m in PRIMARY}
+    assert alvos["recall_at_20"] == 0.9942857142857142
+    assert alvos["mrr"] == 0.7203327228327229
+    assert alvos["hit_rate_at_20"] == 1.0
+
+    # o valor medido cumpre o contrato; um valor abaixo do medido nao
+    medido = _scores(recall=0.9942857142857142,
+                     mrr_v=0.7203327228327229, hit=1.0)
+    assert medido.meets_targets()
+    assert medido.missing_targets() == []
+
+    # o piso antigo do REQ-AT-EVAL-02 ja NAO cumpre o portao
+    piso = _scores(recall=0.80, mrr_v=0.65, hit=0.95)
+    assert not piso.meets_targets()
 
 
 def test_delta_entre_vetores():

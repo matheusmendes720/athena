@@ -27,7 +27,7 @@ A suite prova as **regras puras** do pacote — grounding mecanico, degradacao e
 ## CONVENTIONS
 
 - **A suite nao escreve no journal real** — a fixture `_journal_isolado` (`conftest.py:23-33`, `autouse`, `scope="session"`) aponta `ATHENA_TURN_JOURNAL` para um `tmp_path`; sem ela um turno de teste entraria em `athena/memory/turns.jsonl` como ruido indistinguivel de um turno de verdade.
-- **`sys.path` e montado a mao** (`conftest.py:11-18`): `athena/src` **e** `<repo>/telegram/src`. A 2a entrada e load-bearing — `athena.answer` importa `telegram_channel.llm` de forma lazy (`athena/src/athena/answer.py:123`).
+- **`sys.path` e montado a mao** (`conftest.py:11-18`): `athena/src` **e** `<repo>/telegram/src`. A 2a entrada e load-bearing — `athena.answer` importa `telegram_channel.llm` de forma lazy (`athena/src/athena/answer.py:296`).
 - **`-p no:langsmith_plugin`** (`pyproject.toml:44`) e obrigatorio: o plugin de tracing do LangSmith **quebra a coleccao** no Python 3.14 e nao tem relacao com estes testes (medido 2026-10-26; verificado ainda em 3.14.7).
 - **Os 2 markers nao sao usados por ninguem** — `integration` e `slow` estao declarados (`pyproject.toml:45-48`) e **0** testes os marcam: a varredura por `pytest.mark.*` encontra **1** uso so, o `parametrize` (`athena/tests/test_answer.py:116`), que nao e um marker declarado ⇒ nao ha tier de integracao (varredura, 2026-11-03).
 - **Testes que dependem do indice derivado fazem `skip`, nao `fail`** — **7** guardas: `test_cite.py` (**:68**, **:91**, **:113**) · `test_feedback.py` (**:99**) · `test_retrieve.py` (**:29**) · `test_turns.py` (**:162**, **:188**). O indice e derivado e descartavel ⇒ num clone novo a prova mais forte da suite (`test_cite.py::test_hash_do_indice_e_o_sha256_do_texto_do_chunk`, **:61**) e a primeira a desaparecer.
@@ -46,6 +46,13 @@ A suite prova as **regras puras** do pacote — grounding mecanico, degradacao e
 | **G6** | **7 dos 21** modulos de teste **nao estao no git** (`test_applicability.py`, `test_cite.py`, `test_eval_cases.py`, `test_eval_hillclimb.py`, `test_eval_metrics.py`, `test_packaging.py`, `test_turns.py` = **82** das 152 funcoes `test_*`) e a amostra `fixtures/turns.sample.jsonl` e **git-ignored** (`.gitignore:46` `*.jsonl`) ⇒ um clone novo nao tem nem a amostra nem os testes que a leem — a "amostra versionada" do docstring de `test_turns.py` **nao existe no git** | ✅ 2026-11-08, `git status --porcelain -uall athena/tests` + `git ls-files athena/tests` |
 | **G7** | `test_retrieve.py` fixa uma **degradacao** (`"dense" in r.degraded`), nao um comportamento: o provider do braco denso nao existe. E um tripwire honesto — vai falhar alto no dia em que o braco denso existir | ✅ 2026-11-02, leitura |
 | **G8** | `intake.py` **ja tem teste** (⚠️ o card de 2026-10-31 dizia "0 testes"): `test_turns.py:20` importa `from athena import gate, intake, pipeline` e fixa `intake.classify` em 6 intents | ✅ 2026-11-02, leitura |
+
+## ANTI-PATTERNS
+
+- **NEVER** escrever no journal real: a fixture `_journal_isolado` (`conftest.py:23-33`, `autouse`, `scope="session"`) aponta `ATHENA_TURN_JOURNAL` para um `tmp_path`.
+- **NEVER** remover `-p no:langsmith_plugin` (`pyproject.toml:44`): o plugin de tracing do LangSmith **quebra a coleccao** no Python 3.14 (3.14.7 incluido).
+- **ALWAYS** manter `skip` (nunca `fail`) nos testes que dependem do indice derivado: sao **7** guardas e o indice e estado de maquina.
+- **NEVER** fixar a degradacao como comportamento final: `"dense" in r.degraded` e tripwire honesto (G7), nao contrato.
 
 ## STATE (medido 2026-11-03)
 

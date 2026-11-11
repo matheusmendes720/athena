@@ -25,7 +25,8 @@ from telegram_channel.bot import Button, Reply
 from telegram_channel.context import Context
 from telegram_channel.render import excerpt
 
-from . import pipeline
+from . import painel, pipeline
+from .answer import grounding_note, trecho
 from .core import paths
 
 
@@ -75,7 +76,7 @@ async def ask(ctx: Context, args: str) -> Reply:
         session.last_sources = [p.as_dict() for p in passages]
         art = ctx.store.publish("athena.passages",
                                 f"# {question}\n\n{linhas}\n\n"
-                                + "\n\n".join(f"## {p.note}\n{p.snippet}" for p in passages),
+                                + "\n\n".join(f"## {p.note}\n{trecho(p)}" for p in passages),
                                 {"question": question, "ns": "athena"})
         return Reply(
             text=(f"⚠️ sem síntese ({res.error}) — os trechos recuperados:\n{linhas}\n"
@@ -94,11 +95,12 @@ async def ask(ctx: Context, args: str) -> Reply:
 
     art = ctx.store.publish("athena.answer",
                             f"# {question}\n\n{answer_text}\n\n## Trechos\n"
-                            + "\n\n".join(f"### [{p.id}] {p.note}\n{p.snippet}"
+                            + "\n\n".join(f"### [{p.id}] {p.note}\n{trecho(p)}"
                                           for p in passages),
                             {"question": question, "ns": "athena", "grounded": ok})
 
-    header = "" if ok else "\n\n⚠️ _a resposta cita ids que não vieram dos trechos — tratando como não fundamentada_"
+    nota = grounding_note(res)
+    header = f"\n\n{nota}" if nota else ""
     if not out.written:
         # o journal e best-effort: a resposta sai, mas o TURNO nao ficou
         # registado — e isso diz-se (ADR-0040 D9).
@@ -186,7 +188,7 @@ async def sources(ctx: Context, args: str) -> Reply:
 
 
 async def stats(ctx: Context, args: str) -> Reply:
-    """`/stats` — latencia, bracos, degradacoes, turnos."""
+    """`/stats` — latencia, bracos, degradacoes, turnos e o `grounding_rate`."""
     session = ctx.session
     linhas = [
         f"turnos nesta sessão: **{session.turns}**",
@@ -196,8 +198,29 @@ async def stats(ctx: Context, args: str) -> Reply:
     ]
     if session.last_ranks:
         grafo = sum(1 for r in session.last_ranks if r["graph"])
-        linhas.append(f"braços: bm25 + grafo ({grafo}chner(s) vinda(s) do grafo)")
+        linhas.append(f"braços: bm25 + grafo ({grafo} nota(s) vinda(s) do grafo)")
+    # SPEC-04 checkbox 4: a taxa de grounding da janela, lida do journal.
+    janela = pipeline.grounding_window()
+    if janela.get("judged"):
+        linhas.append(
+            f"grounding (últimos {janela['judged']} turnos julgados, nível "
+            f"`{janela['level']}`): **{janela['rate']:.0%}** das respostas "
+            f"sustentadas · cobertura média **{janela['coverage']:.0%}**"
+        )
+    else:
+        linhas.append("grounding: **sem janela** (nenhum turno julgado no journal)")
     return Reply(text="**Estatísticas**\n" + "\n".join(linhas))
+
+
+async def indice(ctx: Context, args: str) -> Reply:
+    """`/indice` — o painel do job: o indice tem N notas e idade T.
+
+    A **staleness** deixa de ser invisivel: o dono ve o numero que o bot
+    serve, a idade do que serviu, e o veredito do SH-1 (o indice esta' atras
+    da nota mais recente?). Sem este comando, um indice velho servia com cara
+    saudavel (ADR-0002 D3).
+    """
+    return Reply(text=painel.medir().texto())
 
 
 # --------------------------------------------------------------------- write

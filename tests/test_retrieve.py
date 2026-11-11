@@ -85,8 +85,14 @@ def test_traz_resultado_real_do_indice():
     assert r.candidates, "a recuperacao devolveu vazio com o indice presente"
     assert r.arms_used, "nenhum braco reportado"
     assert all(c.note for c in r.candidates), "candidato sem caminho de nota"
-    # o braco denso nao tem provider ainda (D-3): tem que aparecer como degradado
-    assert "dense" in r.degraded
+    # ⚠️ Este teste fixava o defeito: exigia `"dense" in r.degraded` porque o
+    # braco denso nao tinha provider. A 2026-11-09 o `vec_chunk` ficou com
+    # 16.449 vectores (bge-m3 1024-d) e o recall subiu de 0,4762 para 0,9048.
+    # Na suite o embedder da consulta esta desligado (`ATHENA_DENSE_QUERY=0`),
+    # por isso o denso continua degradado AQUI — mas por configuracao, nao por
+    # falta de provider. O caminho real e coberto por `eval measure` e pelo
+    # `health.detect(SH-2)`.
+    assert "dense" in r.degraded, "na suite o denso esta desligado por env"
 
 
 def test_todo_o_candidato_tem_secao_no_indice_vivo():

@@ -123,14 +123,25 @@ def load_engine(engine_path: Path | None = None):
 def apply_profile(engine, profile) -> None:
     """Ajusta os Eixos que o motor le em TEMPO DE CHAMADA.
 
-    `GRAPH_WEIGHT`, `GRAPH_MAX_SEEDS` e `GRAPH_MAX_NOTES` sao lidos como
-    globais dentro do corpo das funcoes ⇒ ajustaveis. `RRF_K` e lido como
-    default de argumento (`rrf(rank_lists, k=RRF_K)`) ⇒ ligado em tempo
-    de definicao e **nao** ajustavel; por isso ele nao esta no perfil.
+    `GRAPH_WEIGHT`, `GRAPH_MAX_SEEDS`, `GRAPH_MAX_NOTES`, `RRF_K` e
+    `CANDIDATE_K` sao lidos como globais dentro do corpo das funcoes ⇒
+    ajustaveis.
+
+    ⚠️ **`RRF_K` deixou de estar ligado em tempo de definicao** (2026-11-09).
+    Era `rrf(rank_lists, k: int = RRF_K)`, o que tornava o Eixo `rrf_k`
+    BLOQUEADO no perfil — mudar o global do modulo nao mudava o default.
+    Agora `rrf(rank_lists, k=None)` le o global quando `k` nao e' dado, e o
+    perfil consegue mexer nele. O `DESIGN.md` §5.1 previa a condicao:
+    *"Keep 60 unless you have a labelled set to tune against"* — o conjunto
+    dourado (21 casos) ja existe, e o `k` foi medido: **15**. Medido: 21 casos
+    => `mrr 0,4852 -> 0,6791`; 35 casos (2026-11-10) => `recall 0,9943` ·
+    `mrr 0,7203` · `hit_rate 1,0000` — o portao fecha (`rc=0`).
     """
     engine.GRAPH_WEIGHT = float(profile.graph_weight)
     engine.GRAPH_MAX_SEEDS = int(profile.graph_max_seeds)
     engine.GRAPH_MAX_NOTES = int(profile.graph_max_notes)
+    engine.RRF_K = int(profile.rrf_k)
+    engine.CANDIDATE_K = int(profile.candidate_k)
 
 
 def _percentile(values: Sequence[float], pct: float) -> float:
@@ -158,11 +169,20 @@ class _Pass:
 
 def _run_pass(profile, cases: CaseSet, con, meta_con, engine) -> _Pass:
     """Uma passada: as consultas do conjunto, e nada mais."""
+    # ⚠️ **O `qvec` tem de ser passado aqui tambem** (medido 2026-11-09). Este
+    # harness chama o motor **directamente**, sem passar pelo `retrieve.py` da
+    # casca. Sem o vector da consulta, o `vector_arm` devolve {} e o `eval`
+    # reporta `bracos: bm25, graph` + `degraded: dense` — ou seja, media dois
+    # bracos e atribuia a falta de recall a um alvo definido para tres. Import
+    # tardio de proposito: `retrieve` nao depende deste modulo e evita-se ciclo.
+    from athena.retrieve import _query_vector
+
     out = _Pass()
     for case in cases:
         t0 = time.perf_counter()
         raw, stats = engine.search(
-            con, case.query, k=profile.top_k, weights=profile.bm25_weights
+            con, case.query, qvec=_query_vector(case.query),
+            k=profile.top_k, weights=profile.bm25_weights
         )
         latency = (time.perf_counter() - t0) * 1000.0
 

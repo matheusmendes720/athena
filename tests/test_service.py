@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -87,9 +88,25 @@ def test_ask_sintetiza_com_grounding(client, monkeypatch):
 
     import athena.llm as llm
 
+    # ⚠️ 2026-11-09 — o duplo mudou porque o **produto** mudou: o gate da
+    # SPEC-04 julga frase a frase e remove o que nenhum chunk citado sustenta
+    # ⇒ uma resposta inventada (`"a resposta cita [S1]"`) deixou de sair, e o
+    # teste vermelho era o produto a fazer o que devia. O duplo passa a
+    # **copiar** as primeiras palavras do trecho S1 do proprio prompt: a
+    # sintese que sai e sustentada de verdade, e a superficie HTTP e provada
+    # no caminho real (sintese + gate), nao no caminho de excepcao.
     def fake_chat(prompt: str, system: str | None = None, **kwargs):
         assert "PERGUNTA" in prompt
-        return type("R", (), {"text": "a resposta cita [S1]", "ms": 1.0})()
+        trechos = prompt.split("PERGUNTA", 1)[0]
+        corpo = ""
+        if "[S1]" in trechos:
+            # o bloco inteiro do S1 (o caminho da nota + o snippet): copiar so
+            # o snippet deixava a frase a comecar por `#`, e um titulo e
+            # (correctamente) estrutural, nao uma afirmacao
+            bloco = trechos.split("[S1]", 1)[1].split("\n\n", 1)[0]
+            corpo = re.sub(r"[.!?]+", " ", " ".join(bloco.split()[:24])).strip()
+        assert corpo, f"o prompt nao trouxe um S1 utilizavel: {trechos[:200]!r}"
+        return type("R", (), {"text": f"{corpo} [S1]", "ms": 1.0})()
 
     monkeypatch.setattr(llm, "chat", fake_chat)
 
@@ -97,10 +114,12 @@ def test_ask_sintetiza_com_grounding(client, monkeypatch):
                     headers={"Authorization": f"Bearer {load_token()}"})
     assert r.status_code == 200
     data = r.json()["data"]
-    assert data["answer"] == "a resposta cita [S1]"
+    assert data["answer"].strip(), "a sintese nao pode sair vazia"
+    assert data["answer"].rstrip().endswith("[S1]")
     assert data["grounded"] is True
     assert data["cited"] == ["S1"]
     assert "grounding" not in r.json()["degraded"]
+
 
 
 def test_ask_sem_modelo_degrada_sem_inventar(client, monkeypatch):

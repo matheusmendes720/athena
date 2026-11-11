@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import unicodedata
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -149,14 +150,127 @@ class NoteMemory:
 
 
 class EntityMemory:
-    """M4 — alias aprendido: 'como o dono escreve' -> nota canonica."""
+    """M4 — alias aprendido: 'como o dono escreve' -> nota canonica.
+
+    ⚠️ **Era um `NotImplementedError` ate 2026-11-09.** O que esta classe e',
+    e o que ela nao e':
+
+    - **Append-only, como o resto da memoria.** Um alias corrigido **acrescenta**
+      uma linha; `lookup()` le a mais recente (`ORDER BY seq DESC`). Um
+      `forget()` **nao apaga**: escreve um *tombstone* (`target` NULL), e o
+      resultado continua auditavel — a alternativa (`DELETE`) destruiria a
+      historia que a regra do repo manda preservar.
+    - **O ficheiro e' o escopo** (`Q3` da SPEC-05: *"por vault e' mais seguro"*):
+      dois vaults, dois ficheiros, dois M4. `paths.entities_db_path()` ja
+      apontava para `memory/entities.sqlite` antes de existir codigo.
+    - **A normalizacao e' propria, e nao a do `resolve.normalize()`.** Aquela
+      apaga os espacos (certo para **titulos**, `os-quatro-momentos`), e um alias
+      e' uma **frase** ("o vault", "a nota do grafo"): apagar os espacos tornaria
+      a busca por subcadeia um gerador de falsos positivos.
+    """
+
+    SCHEMA = """
+    CREATE TABLE IF NOT EXISTS aliases (
+        seq       INTEGER PRIMARY KEY AUTOINCREMENT,
+        alias     TEXT NOT NULL,
+        target    TEXT,
+        raw_alias TEXT NOT NULL,
+        source    TEXT NOT NULL DEFAULT 'owner',
+        ts        TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS ix_aliases_alias ON aliases(alias);
+    """
 
     def __init__(self, path: Path) -> None:
-        self.path = path
+        self.path = Path(path)
 
-    def learn(self, alias: str, target: str) -> None:
-        """TODO(SPEC-05): implementar em sqlite."""
-        raise NotImplementedError("SPEC-05: M4 ainda nao implementada")
+    # ------------------------------------------------------------------ infra
+    def _con(self):
+        import sqlite3
 
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        con = sqlite3.connect(self.path, timeout=5)
+        con.executescript(self.SCHEMA)
+        return con
+
+    @staticmethod
+    def fold(alias: str) -> str:
+        """A forma de comparacao: sem diacritico, minusculo, espaco unico."""
+        decomposed = unicodedata.normalize("NFKD", str(alias or ""))
+        limpo = "".join(c for c in decomposed if not unicodedata.combining(c)).lower()
+        return " ".join(limpo.split())
+
+    # ----------------------------------------------------------------- escrita
+    def learn(self, alias: str, target: str, source: str = "owner") -> None:
+        """Aprende (ou corrige) um alias. Acrescenta — nunca edita."""
+        chave = self.fold(alias)
+        alvo = str(target or "").strip()
+        if not chave:
+            raise ValueError("alias vazio")
+        if not alvo:
+            raise ValueError("target vazio: para remover use forget()")
+        with self._con() as con:
+            con.execute(
+                "INSERT INTO aliases (alias, target, raw_alias, source, ts) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (chave, alvo, str(alias).strip(), source, _now_iso()),
+            )
+
+    def forget(self, alias: str) -> bool:
+        """Remove pela frente, sem apagar a historia. `True` se havia algo."""
+        chave = self.fold(alias)
+        if not chave or self.lookup(alias) is None:
+            return False
+        with self._con() as con:
+            con.execute(
+                "INSERT INTO aliases (alias, target, raw_alias, source, ts) "
+                "VALUES (?, NULL, ?, 'owner', ?)",
+                (chave, str(alias).strip(), _now_iso()),
+            )
+        return True
+
+    # ----------------------------------------------------------------- leitura
     def lookup(self, alias: str) -> str | None:
-        return None
+        chave = self.fold(alias)
+        if not chave or not self.path.exists():
+            return None
+        with self._con() as con:
+            row = con.execute(
+                "SELECT target FROM aliases WHERE alias = ? ORDER BY seq DESC LIMIT 1",
+                (chave,),
+            ).fetchone()
+        return row[0] if row and row[0] else None
+
+    def entries(self) -> list[dict[str, Any]]:
+        """O alias vivo de cada chave — o que o dono ve no `alias list`."""
+        if not self.path.exists():
+            return []
+        with self._con() as con:
+            rows = con.execute(
+                "SELECT alias, target, raw_alias, source, ts FROM aliases "
+                "WHERE seq IN (SELECT MAX(seq) FROM aliases GROUP BY alias) "
+                "ORDER BY alias"
+            ).fetchall()
+        return [
+            {"alias": r[0], "target": r[1], "raw": r[2], "source": r[3], "ts": r[4]}
+            for r in rows
+            if r[1]
+        ]
+
+    def mentioned(self, text: str) -> list[str]:
+        """As notas canonicas que o texto **menciona** por alias.
+
+        O alias mais **longo** ganha: "a nota do grafo" tem de vencer "o grafo",
+        senao a escolha do dono seria anulada por um alias mais curto.
+        """
+        alvo = self.fold(text)
+        if not alvo:
+            return []
+        vivos = [(e["alias"], e["target"]) for e in self.entries() if e["alias"]]
+        vivos.sort(key=lambda par: len(par[0]), reverse=True)
+        achados: list[str] = []
+        for chave, target in vivos:
+            if chave and chave in alvo and target not in achados:
+                achados.append(target)
+        return achados
+

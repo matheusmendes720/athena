@@ -21,11 +21,13 @@ from typing import Any, Sequence
 
 from athena.core import paths
 from athena import feedback
-from athena import llm
 
 #: o motor ja carregado (import por caminho: `retrieval/` nao e pacote)
 _ENGINE = None
 _ENGINE_TRIED = False
+#: o embedder da consulta (o `qvec` do braco denso) — carregado uma vez
+_EMBEDDER = None
+_EMBEDDER_TRIED = False
 
 
 @dataclass(frozen=True)
@@ -39,6 +41,11 @@ class Candidate:
     rank_graph: int | None = None
     fused: float = 0.0
     snippet: str = ""
+    #: o mesmo trecho, **com estrutura** (quebras de linha do chunk) — o
+    #: excerto que o Mini App mostra. O `snippet` de cima e o achatado: e o
+    #: que o modelo le e o que o juiz julga, e **nao se mexe** (mudar a forma
+    #: dele mudaria o prompt e o veredito).
+    snippet_md: str = ""
     heading: str = ""
     #: a secao **resolvida** do chunk (o `heading` cru pode ser vazio)
     section: str = ""
@@ -55,6 +62,70 @@ class Result:
     edges_traversed: int = 0
     hub_capped: bool = False
     degraded: list[str] = field(default_factory=list)
+
+
+#: o limite do excerto **estruturado** (o que o Mini App mostra)
+SNIPPET_MD_LIMIT = 400
+
+
+def _excerpt_md(text: str, limit: int = SNIPPET_MD_LIMIT) -> str:
+    """O excerto **com estrutura** — o que o Mini App mostra.
+
+    ⚠️ Medido 2026-11-09: o `snippet` (achatado numa linha) e o que o modelo
+    le e o que o juiz julga — **nao se mexe**. Este e o **outro** excerto: o
+    mesmo texto com as quebras de linha do chunk, cortado numa palavra
+    inteira e marcado com `…`.
+
+    A diferenca era visivel no artefacto: as bullets vinham coladas
+    (`- **Nao** escrevi ... - **Nao** implementei ...`), duas cabececas do
+    chunk colavam uma na outra, e o corte a 280 caia a meio da palavra
+    (`nada disso aparece em nenhuma outr`).
+    """
+    brutos = (text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    # as linhas em branco **ficam** (sao os parrafos); so as repetidas somem
+    linhas: list[str] = []
+    for ln in brutos:
+        ln = ln.rstrip()
+        if not ln.strip() and (not linhas or not linhas[-1].strip()):
+            continue
+        linhas.append(ln)
+    while linhas and not linhas[-1].strip():
+        linhas.pop()
+    if not linhas:
+        return ""
+    out: list[str] = []
+    total = 0
+    for ln in linhas:
+        extra = len(ln) + (1 if out else 0)
+        if total + extra <= limit:
+            out.append(ln)
+            total += extra
+            continue
+        # nao cabe inteiro: corta na ultima palavra que ainda cabe
+        resto = limit - total - (1 if out else 0) - 1  # -1 pelo `…`
+        corte = ln[:max(0, resto)]
+        if " " in corte:
+            corte = corte[: corte.rfind(" ")].rstrip()
+        if corte:
+            corte = _fecha_marcadores(corte)
+            out.append(corte + "…")
+        break
+    return "\n".join(out)
+
+
+def _fecha_marcadores(texto: str) -> str:
+    """Fecha o que o corte deixou aberto.
+
+    O corte a meio de uma linha pode deixar um `**` (ou um backtick) por
+    fechar — e o Markdown renderizado mostrava o resto do excerto inteiro em
+    negrito (ou em codigo). Medido 2026-11-09: `✅ **1.954 notas indexadas
+    em 2,7 s com 66 MB…` com o `**` aberto.
+    """
+    if texto.count("**") % 2:
+        texto += "**"
+    if texto.count("`") % 2:
+        texto += "`"
+    return texto
 
 
 def _load_engine():
@@ -75,38 +146,118 @@ def _load_engine():
     return _ENGINE
 
 
+def load_engine():
+    """O motor carregado (o `retrieval/` nao e' um pacote installed).
+
+    A porta publica do motor: o reparo do SH-1 precisa de `build()` e nao
+    deve chamar um nome privado de outro modulo.
+    """
+    return _load_engine()
+
+
+#: o braco denso foi **desligado** por um detector (o reparo do SH-2). Um
+#: embedder que falha a cada turno e' um custo por turno: depois do reparo, o
+#: turno deixa de tentar carregar o modelo e a resposta sai degradada.
+_DENSE_OFF_REASON: str | None = None
+
+
+def disable_dense(reason: str = "") -> str:
+    """Desliga o braco denso (o reparo do SH-2) e devolve o motivo."""
+    global _DENSE_OFF_REASON
+    _DENSE_OFF_REASON = reason or "desligado pelo detector SH-2"
+    return _DENSE_OFF_REASON
+
+
+def enable_dense() -> None:
+    """Volta a ligar o braco denso (usado quando o detector o dá por sao)."""
+    global _DENSE_OFF_REASON
+    _DENSE_OFF_REASON = None
+
+
+def dense_enabled() -> bool:
+    return _DENSE_OFF_REASON is None
+
+
+def dense_off_reason() -> str | None:
+    """O motivo do desligamento — ou None se o braco esta ligado."""
+    return _DENSE_OFF_REASON
+
+
+def _load_query_embedder():
+    """Carrega `retrieval/embed_index.py` por caminho, como o motor.
+
+    Devolve None quando o ficheiro nao existe (modo **artefacto**: o wheel so
+    empacota o `vaultsearch.py`) ⇒ o denso degrada em vez de quebrar, que e' a
+    regra do escopo.
+    """
+    global _EMBEDDER, _EMBEDDER_TRIED
+    if _EMBEDDER_TRIED:
+        return _EMBEDDER
+    _EMBEDDER_TRIED = True
+    engine = _load_engine()
+    if engine is None:
+        return None
+    path = Path(getattr(engine, "__file__", "") or "")
+    path = path.parent / "embed_index.py"
+    if not path.exists():
+        return None
+    spec = importlib.util.spec_from_file_location("athena_embed_index", path)
+    if spec is None or spec.loader is None:
+        return None
+    mod = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(mod)
+    except Exception:
+        return None
+    _EMBEDDER = mod
+    return _EMBEDDER
+
+
+def _query_vector(query: str):
+    """O vector da **consulta** — o `qvec` que faltava ao braco denso.
+
+    ⚠️ Medido a 2026-11-09: `search(con, query, k=k)` era chamado **sem**
+    `qvec` ⇒ `vector_arm` nunca corria em producao, mesmo com o `vec_chunk`
+    cheio, e o `eval` reportava `bracos: bm25, graph` + `degraded: dense`.
+    E' este o elo que faz o terceiro braco existir de facto — medido: o
+    `recall_at_20` passou de **0,4762** para **0,9048**.
+
+    O modelo e' carregado **uma vez** por processo e a consulta custa ~50 ms
+    depois disso. Qualquer falha devolve None: degradar, nunca quebrar.
+
+    `ATHENA_DENSE_QUERY=0` desliga-o. A suite usa isso: carregar 2,2 GB de
+    bge-m3 para testar logica de recuperacao tornaria o `pytest` refem de um
+    modelo, e o `health`/`eval` ja cobrem o caminho real.
+
+    ⚠️ E o reparo do **SH-2** tambem o desliga: `disable_dense()` impede que
+    cada turno tente carregar um embedder que ja' falhou. O braco que nao
+    dispara e' o braco que degrada (`degraded: ["dense"]`).
+    """
+    if _DENSE_OFF_REASON is not None:
+        return None
+    if (os.environ.get("ATHENA_DENSE_QUERY") or "").strip().lower() in {"0", "off", "false", "no"}:
+        return None
+    embedder = _load_query_embedder()
+    if embedder is None:
+        return None
+    try:
+        cached = getattr(embedder, "_QUERY_MODEL", None)
+        if cached is None:
+            cached = embedder.load_model()
+            embedder._QUERY_MODEL = cached
+        tokenizer, model, device = cached
+        vecs, _ = embedder.embed_texts([query], tokenizer, model, device, batch_size=1)
+        return vecs[0] if vecs else None
+    except Exception:
+        return None
+
+
 def _feedback_features() -> dict:
     """As features de feedback (S6) — o log e a fonte; o derivado e cache."""
     try:
         return feedback.features()
     except Exception:
         return {}
-
-
-def _query_vector(query: str) -> list[float] | None:
-    """O `qvec` da **consulta** — o que faz o braço denso existir de facto.
-
-    ⚠️ **O provider é a NUVEM** (MiniMax `embo-01`, 1536 dims — decisão do dono,
-    2026-11-10): não há modelo local ⇒ ⇒ o vector da consulta vem da **mesma
-    API** que indexou o corpus, e com **`type="query"`** (o `type="db"` é o do
-    índice) ⇒ ⇒ trocar os dois piora o recall em vez de o melhorar.
-    ⚠️ O `search()` era chamado **sem** `qvec` ⇒ ⇒ o `vector_arm` nunca corria
-    ⇒ ⇒ o produto reportava `bracos: bm25, graph` e `degraded: ["dense"]`.
-    ⚠️ **Qualquer falha devolve None: o braço degrada, nunca quebra.**
-    `ATHENA_DENSE_QUERY=0` desliga-o (a suite usa isso: não quer uma chamada
-    à rede em cada teste de lógica).
-    """
-    if (os.environ.get("ATHENA_DENSE_QUERY") or "").strip().lower() in {
-        "0", "off", "false", "no",
-    }:
-        return None
-    try:
-        result = llm.embed([query], kind="query")
-    except Exception:
-        return None
-    if not result.vectors:
-        return None
-    return result.vectors[0]
 
 
 def _expand_search(con, engine, terms: str) -> list[dict]:
@@ -237,7 +388,8 @@ def retrieve(query: str, plan, index_path: Path | None = None) -> Result:
 
     cands: list[Candidate] = []
     for i, r in enumerate(raw, start=1):
-        text = " ".join((r.get("text") or "").split())
+        bruto = r.get("text") or ""
+        text = " ".join(bruto.split())
         cands.append(Candidate(
             note=r.get("path") or "",
             chunk_id=r.get("chunk_id"),
@@ -246,6 +398,7 @@ def retrieve(query: str, plan, index_path: Path | None = None) -> Result:
             rank_graph=r.get("rank_graph"),
             fused=float(r.get("rrf_score") or 0.0),
             snippet=text[:280],
+            snippet_md=_excerpt_md(bruto),
             heading=r.get("heading") or "",
             section=secoes.get(r.get("chunk_id"), ""),
             evidence_hash=r.get("content_hash") or "",
@@ -269,6 +422,7 @@ def retrieve(query: str, plan, index_path: Path | None = None) -> Result:
                 rank_graph=r.get("rank_graph"),
                 fused=float(r.get("rrf_score") or 0.0),
                 snippet=" ".join((r.get("text") or "").split())[:280],
+                snippet_md=_excerpt_md(r.get("text") or ""),
                 heading=r.get("heading") or "",
                 section=secoes.get(r.get("chunk_id"), ""),
                 evidence_hash=r.get("content_hash") or "",

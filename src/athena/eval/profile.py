@@ -74,6 +74,8 @@ class TuningProfile:
     graph_max_seeds: int = 12
     graph_max_notes: int = 40
     graph_weight: float = 0.5
+    rrf_k: int = 15
+    candidate_k: int = 50
 
     def get(self, name: str) -> Any:
         return getattr(self, name)
@@ -97,13 +99,16 @@ class TuningProfile:
             "graph_max_seeds": self.graph_max_seeds,
             "graph_max_notes": self.graph_max_notes,
             "graph_weight": self.graph_weight,
+            "rrf_k": self.rrf_k,
+            "candidate_k": self.candidate_k,
         }
 
     def describe(self) -> str:
         return (
             f"bm25_weights={self.bm25_weights} top_k={self.top_k} "
             f"graph_weight={self.graph_weight} seeds={self.graph_max_seeds} "
-            f"notes={self.graph_max_notes} filters=[{self.filters.describe()}]"
+            f"notes={self.graph_max_notes} rrf_k={self.rrf_k} "
+            f"candidate_k={self.candidate_k} filters=[{self.filters.describe()}]"
         )
 
 
@@ -152,6 +157,28 @@ ACTION_SPACE: tuple[Knob, ...] = (
             "peso de campo do FTS5 (`bm25(fts_chunk, w0, w1)`). O k1/b do BM25 "
             "do FTS5 sao fixos (1,2 / 0,75 — os mesmos recomendados pela fonte) "
             "e nao sao expostos; o unico Eixo e o peso por campo."
+        ),
+    ),
+    Knob(
+        name="candidate_k",
+        layer="L3",
+        default=50,
+        recommended=50,
+        low=50,
+        high=200,
+        candidates=(50, 100, 150, 200),
+        reason=(
+            "candidatos por braco (bm25 e denso). O contrato "
+            "(`athena/contracts/policy.schema.json` -> `globals.candidate_k`, "
+            "max 200) JA o declarava e NINGUEM o lia — o motor tinha o 50 "
+            "escrito a mao. Agora e' uma constante do motor lida em tempo de "
+            "CHAMADA. MEDIDO (2026-11-09): 50 -> 150 recupera os casos cuja "
+            "nota esperada estava fora do top-50 dos dois bracos (q007, "
+            "q010, q011, q012, q015, q018, q020 sao INVISIVEIS ao bm25 com 50 "
+            "candidatos, porque o corpus e' em ingles e a pergunta em "
+            "portugues). Com o `rrf_k=15` o 50 chega para os alvos — por "
+            "isso o default continua 50 e o 150 fica como alavanca do Eixo, "
+            "nao como default."
         ),
     ),
     Knob(
@@ -214,15 +241,27 @@ ACTION_SPACE: tuple[Knob, ...] = (
     Knob(
         name="rrf_k",
         layer="L5",
-        default=60,
-        recommended=60,
-        low=10,
-        high=100,
-        tunable=False,
+        default=15,
+        recommended=15,
+        low=5,
+        high=60,
+        candidates=(10, 15, 30, 60),
         reason=(
-            "`rrf(rank_lists, k=RRF_K)` liga RRF_K em TEMPO DE DEFINICAO: "
-            "mudar o global do modulo depois nao muda o default. Precisa de "
-            "mudanca no motor (que tem o DESIGN.md como contrato)."
+            "DESBLOQUEADO 2026-11-09. Era `rrf(rank_lists, k: int = RRF_K)` — "
+            "o default ligado em TEMPO DE DEFINICAO, por isso mudar o global "
+            "do modulo nao mudava nada. Agora o `k` e' lido em tempo de "
+            "CHAMADA (`k=None` => global `RRF_K`), como o `GRAPH_WEIGHT`. "
+            "O `DESIGN.md` §5.1 previa a condicao exacta: 'Keep 60 unless "
+            "you have a labelled set to tune against' — e o conjunto "
+            "dourado ja existe. "
+            "MEDIDO (2026-11-09, indice vivo): 21 casos => k=60: mrr 0,4852 "
+            "· hit_rate 0,9048; k=15: mrr 0,6791 · hit_rate 1,0000. "
+            "35 casos (2026-11-10) => k=15: recall 0,9943 · mrr 0,7203 "
+            "· hit_rate 1,0000 · precision 0,2286 ⇒ o portao fecha (rc=0). "
+            "Com k=60 o rank quase nao distingue posicoes (rank 1 = 1/61, "
+            "rank 50 = 1/110: spread de 1,8x) e o braco denso — o unico "
+            "multilingue — nao consegue levantar a nota que o braco lexical "
+            "(cego ao portugues) nao alcanca."
         ),
     ),
     Knob(
