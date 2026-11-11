@@ -211,6 +211,17 @@ def test_sh2_without_index_is_a_failure(tmp_path: Path, monkeypatch) -> None:
 def test_sh3_each_verdict_has_its_own_repair(
     monkeypatch, probe: mcp.McpProbe, expected_healed: bool, expected_hint: str | None
 ) -> None:
+    # ⚠️ **O bearer e' arranjado AQUI, e nao herdado da maquina** (medido
+    # 2026-11-11 na CI do repo de produto: run `42963468828`, 1 failed).
+    # O `detect_transport` distingue "401 com um bearer que foi recusado"
+    # ("renovar o bearer") de "401 **sem** bearer nenhum" ("nao ha bearer
+    # para enviar") — e o **produto nao tem o silo** (`knowledge/`), logo o
+    # `doctor.load_mcp_token()` nao encontra nada ⇒ ⇒ o 401 caia no ramo
+    # errado e o veredicto do portao dependia da maquina.
+    # ⇒ este teste mede o que diz medir: o reparo de cada veredicto, com um
+    # bearer presente. O caso sem bearer tem o seu teste
+    # (`test_sh3_without_any_token_is_not_the_same_as_a_bad_token`).
+    monkeypatch.setattr(health.doctor, "load_mcp_token", lambda: "bearer-de-prova")
     monkeypatch.setattr(mcp, "probe_mcp", lambda *a, **k: probe)
     result = health.detect_transport("http://127.0.0.1:27201/mcp")
     assert result.healed is expected_healed
