@@ -72,44 +72,55 @@ RRF_K = 15                # Cormack, Clarke & Buttcher, SIGIR 2009 — MEDIDO
                           # original do q014 o mrr fica em 0,6315 — a descida do
                           # k e a correccao da anotacao sao AMBAS necessarias.)
                           #
-                          #: ⚠️ **A MEDICAO DO PRODUTO (nuvem, 1536) e' OUTRA — e foi feita
-                          #: (2026-11-11).** O `k` e' o mesmo parametro, mas aqui o braco denso
-                          #: esta **DESLIGADO** (declarado em `ci/dense-arm.json`: `estado=desligado`,
-                          #: `vectores=0` — a causa e' a cota do fornecedor a zero,
-                          #: `base_resp.status_code=1002`) ⇒ o produto mede com **2 bracos**
-                          #: (bm25 + graph), e o corpus do indice do produto tem **1.321** notas
-                          #: (o do substrato tinha 2.428).
+                          #: ⚠️ **A MEDICAO DO PRODUTO (nuvem, 1536) — e' a que vale**
+                          # (medida 2026-11-11 DENTRO do contentor, contra o indice que o produto
+                          # corre mesmo: `/state/index.sqlite`).
                           #
-                          # MEDIDO no indice deste produto (`retrieval/index.sqlite`, 1.321 notas,
-                          # 13.509 chunks, 6.231 arestas), conjunto dourado de **35 casos**
-                          # (`eval/cases.jsonl`, `case_set_hash=860a357a1dfff0d1`),
-                          # `chunking_fingerprint=03be1e940b00caf0`:
+                          # O `k` e' o mesmo parametro, mas aqui o braco denso esta **DESLIGADO**
+                          # (declarado em `ci/dense-arm.json`: `estado=desligado`, `vectores=0` — a
+                          # causa e' a cota do fornecedor a zero, `base_resp.status_code=1002`) ⇒ o
+                          # produto mede com **2 bracos** (bm25 + graph).
+                          #
+                          # MEDIDO no indice do produto (`/state/index.sqlite`: **1.336** notas,
+                          # **13.109** chunks, **6.635** arestas, `chunking_fingerprint
+                          # 033da0ba53dcb6bf`), conjunto dourado de **35 casos** (`eval/cases.jsonl`,
+                          # `case_set_hash=860a357a1dfff0d1`):
                           #
                           #   | k | recall@20 |     mrr | hit@20 | prec@20 |
                           #   |---|-----------|---------|--------|---------|
-                          #   |  5 |    0,4171 | 0,36762 | 0,4286 |  0,0786 |
-                          #   | 10 |    0,4171 | 0,36762 | 0,4286 |  0,0814 |
-                          #   | 15 |    0,4171 | 0,36762 | 0,4286 |  0,0829 |
-                          #   | 20 |    0,4229 | 0,36762 | 0,4286 |  0,0857 |
-                          #   | 30 |    0,4171 | 0,35333 | 0,4286 |  0,0843 |
-                          #   | 60 |    0,4171 | 0,31524 | 0,4286 |  0,0843 |
+                          #   |  5 |    0,5029 | 0,41008 | 0,5143 |  0,0786 |
+                          #   | 10 |    0,5086 | 0,41048 | 0,5143 |  0,0886 |
+                          #   | 15 |    0,5371 | 0,41218 | 0,5429 |  0,0929 |
+                          #   | 20 |    0,5371 | 0,39798 | 0,5429 |  0,0957 |
+                          #   | 30 |    0,5371 | 0,39798 | 0,5429 |  0,0957 |
+                          #   | 60 |    0,5371 | 0,35873 | 0,5429 |  0,0943 |
                           #
-                          # ⇒ **O `k` nao move o recall** (0,4171 em quase toda a curva) e o `mrr`
-                          # e' **maximo na plateau 5..20** e cai a partir de 30 ⇒ o **15 fica**
-                          # (esta na plateau, e e' o valor que o `eval/profile.py` declara).
+                          # ⇒ **O 15 e' o ponto optimo medido**: o `mrr` e' maximo em 15 (0,41218) e
+                          # cai a partir de 20 (0,39798) e muito a partir de 60 (0,35873). O recall
+                          # sobe de 0,5029 (k=5) a 0,5371 (k=15) e **depois fica plano** ⇒ o `k`
+                          # medido no ramo local **confirma-se** aqui, e nao se transpoe: confirma-se
+                          # *como optimo*, nao com os mesmos numeros.
                           #
                           # ⚠️ **E ISTO NAO E' O CONTRATO RATIFICADO.** Os alvos que o dono
                           # ratificou a 2026-11-10 (recall@20 **0,9942857142857142** · mrr
                           # **0,7203327228327229** · hit@20 **1,0**, em
                           # `src/athena/eval/metrics.py`) foram medidos no **ramo local**, com os
-                          # **3 bracos** e o indice de 2.428 notas (`chunking_fingerprint
-                          # 0da5a544e2262129`). O produto, com o indice e os 2 bracos seus, fica em
-                          # **0,4171 / 0,36762** ⇒ a **distancia do contrato e' do produto**, e
-                          # nao do `k`. Duas causas, ambas medidas: o braco denso esta desligado, e
-                          # **5 dos 35 casos** (q029, q030, q033, q034, q035) tem alvos que **nao
-                          # existem** no indice do produto (34 de 39 alvos presentes; 30 de 35 casos
-                          # com todos os alvos). ⇒ **o numero e' do dono** (a curva esta medida
-                          # acima; a escolha nao e' do motor).
+                          # **3 bracos** e um indice maior. O produto, com o indice e os 2 bracos seus,
+                          # fica em **0,5371 / 0,41218 / 0,5429** ⇒ a **distancia do contrato e' do
+                          # produto**, e nao do `k`. Duas causas, ambas medidas:
+                          #   - o braco denso esta **desligado** (a cota do fornecedor esta a zero);
+                          #   - **3 dos 35 casos** (q023, q029, q030) tem alvos que **nao existem** no
+                          #     indice do produto — 36 de 39 alvos presentes (92,3%) e 32 de 35 casos
+                          #     com todos os alvos ⇒ **o conjunto dourado e' maior do que o corpus
+                          #     implantado**.
+                          # ⇒ **o numero e' do dono** (a curva esta medida acima; a escolha nao e'
+                          # do motor).
+                          #
+                          # ⚠️ **A MEDICAO DESTA TABELA E' A DO INDICE DA CAIXA.** Uma medicao
+                          # com a **copia local** do indice (o `retrieval/index.sqlite` do clone, que
+                          # tem 1.321 notas — outra coisa) da recall@20 0,4171 e mrr 0,36762: **nao
+                          # e' o produto**. Dois indices, dois numeros ⇒ mede-se sempre no indice
+                          # que o produto corre.
 CANDIDATE_K = 50          # candidatos por braco (bm25 e denso). O contrato
                           # (`contracts/policy.schema.json` ->
                           # `globals.candidate_k`, max 200) ja o declarava e
