@@ -234,3 +234,61 @@ jobs:
             echo "⛔ a API responde, mas o CANAL não está saudável — o deploy não é verde"
             exit 1
           fi
+      # ⚠️ **A retenção das imagens (decisão do dono, 2026-11-11).**
+      #
+      # Medido na caixa em 2026-11-10: o CD publica **uma imagem por deploy** e
+      # **ninguém as remove** ⇒ ⇒ 4 tags deste produto (e 7 da Athena),
+      # **6,78 GB reclamáveis**, e o disco a **70 %** ⇒ ⇒ ⇒ o próximo
+      # `docker pull` falha sem espaço — **depois** de a CI estar verde.
+      #
+      # ⇒ ⇒ o passo que fecha isso:
+      #   * **N=1** (janela): ficam a imagem **em serviço**, a **tag de
+      #     rollback** (`.previous-tag`) e a mais recente fora da janela ⇒ ⇒ o
+      #     rollback continua a ser local (não vai buscar ao GHCR);
+      #   * o script é o **canónico do substrato**, buscado por **ref fixo**
+      #     (`RETENTION_REF`) ⇒ ⇒ **não há cópia deste script neste repo**
+      #     ⇒ ⇒ não há drift (a mesma razão pela qual o espelho do `mh` foi
+      #     apagado);
+      #   * o **payload vai por ficheiro** (buscar → `scp` → corre no host),
+      #     nunca inline;
+      #   * ⚠️ **não é um portão**: uma limpeza falhada **não desfaz** um deploy
+      #     publicado ⇒ ⇒ o passo é `continue-on-error` e diz o que
+      #     aconteceu. Um portão que reprovasse por causa da limpeza diria
+      #     *"o deploy falhou"* quando o deploy está de pé — e esse é
+      #     exactamente o tipo de mentira que o repo proíbe.
+      - name: a retencao das imagens (N=1)
+        if: always()
+        continue-on-error: true
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          SUBSTRATE_TOKEN: ${{ secrets.DRIFT_CHECK_TOKEN }}
+          RETENTION_REF: ${{ vars.RETENTION_REF || '04305180036b220efd951c154c72617940387591' }}
+        run: |
+          set -uo pipefail
+          HOST="${DEPLOY_HOST:-167.233.192.242}"
+          PORT="${DEPLOY_PORT:-22}"
+          USER_NAME="${DEPLOY_USER:-root}"
+          echo "→ a reter as imagens de ghcr.io/matheusmendes720/athena (N=1, ref ${RETENTION_REF})"
+          if ! curl -fsSL --max-time 60 \
+              -H "Authorization: Bearer ${SUBSTRATE_TOKEN}" \
+              "https://raw.githubusercontent.com/matheusmendes720/mobile-harness/${RETENTION_REF}/bridge/scripts/vps-image-retention.sh" \
+              -o /tmp/vps-image-retention.sh; then
+            echo "⛔ nao foi possivel buscar o script canonico (ref ${RETENTION_REF}) — as imagens ficam"
+            exit 1
+          fi
+          if ! scp -i ~/.ssh/deploy_key -P "${PORT}" \
+              -o StrictHostKeyChecking=accept-new \
+              /tmp/vps-image-retention.sh "${USER_NAME}@${HOST}:/tmp/vps-image-retention.sh"; then
+            echo "⛔ nao foi possivel copiar o script para o host — as imagens ficam"
+            exit 1
+          fi
+          if ! timeout 120 ssh -i ~/.ssh/deploy_key -p "${PORT}" \
+              -o StrictHostKeyChecking=accept-new -o BatchMode=yes \
+              -o ConnectTimeout=15 \
+              "${USER_NAME}@${HOST}" \
+              "bash /tmp/vps-image-retention.sh --repo ghcr.io/matheusmendes720/athena --keep 1 --protect-file /srv/athena/.previous-tag --apply"; then
+            echo "⛔ a retencao falhou — o deploy continua publicado; a pilha de imagens cresce"
+            exit 1
+          fi
