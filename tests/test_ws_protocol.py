@@ -90,7 +90,7 @@ def test_o_frame_real_do_servico_valida_contra_o_schema(client) -> None:
     jsonschema.Draft202012Validator(_schema()).validate(frame)
     assert frame["type"] == "hello", frame
     assert frame["payload"]["data"]["service"] == "athena", frame
-    assert frame["payload"]["data"]["protocol"] == "ws.v1", frame
+    assert frame["payload"]["data"]["protocol"] == "ws.v2", frame
 
 
 def test_o_schema_rejeita_um_service_alheio() -> None:
@@ -100,7 +100,7 @@ def test_o_schema_rejeita_um_service_alheio() -> None:
         "type": "hello",
         "payload": {
             "ok": True,
-            "data": {"service": "outro", "protocol": "ws.v1", "uptime_s": 1.0},
+            "data": {"service": "outro", "protocol": "ws.v2", "uptime_s": 1.0},
             "error": None,
             "ms": None,
             "degraded": [],

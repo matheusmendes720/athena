@@ -19,6 +19,7 @@ resultado inventado.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import secrets
@@ -79,6 +80,27 @@ def _envelope(ok: bool, data: Any = None, error: str | None = None,
               degraded: list[str] | None = None, started: float | None = None) -> dict[str, Any]:
     ms = round((time.perf_counter() - started) * 1000, 2) if started else None
     return {"ok": ok, "data": data, "error": error, "ms": ms, "degraded": degraded or []}
+
+
+def _pedido(texto: str) -> str | None:
+    """O pedido do cliente (`ws.v2`): `{"type":"ask","question":"..."}`.
+
+    Devolve a **pergunta**, ou `None` quando a mensagem **nao** e um pedido
+    (o dia zero: o cliente fala e o servidor fecha limpo).
+
+    ⚠️ Um pedido **nao** e um frame: o frame e sempre servidor->cliente e o
+    payload e sempre o envelope (`ws-protocol.schema.json`, `#/$defs/request`).
+    """
+    if not texto:
+        return None
+    try:
+        bruto = json.loads(texto)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(bruto, dict) or bruto.get("type") != "ask":
+        return None
+    pergunta = str(bruto.get("question") or "").strip()
+    return pergunta or None
 
 
 def create_app() -> FastAPI:
@@ -201,17 +223,27 @@ def create_app() -> FastAPI:
 
     @app.websocket("/v1/ws")
     async def ws(websocket: WebSocket) -> None:
-        """A sessao WS da Athena — **dia zero**: o handshake, **1 frame** e o
-        fecho limpo (ADR-0044 D-1 · D-4).
+        """A sessao WS da Athena — o handshake, o **pedido** e a resposta em
+        frames (ADR-0044 D-1 · D-4 · `ws.v2`).
 
         O frame e `{type, payload}` (o `CONTRACT.md` C2) e o payload e o
         **envelope** canonico ⇒ o WS **transporta** o envelope, nunca o
-        redefine. E o `protocol` e **o mesmo** que o do Hefesto (`ws.v1`): o
+        redefine. E o `protocol` e **o mesmo** que o do Hefesto (`ws.v2`): o
         que difere entre os dois produtos e o `service`, nao o protocolo.
+
+        ⚠️ **2026-11-10 (decisao do dono):** o `protocol` sobe de `ws.v1` para
+        `ws.v2` e o vocabulario emitido ganha `progress` e `answer` — o
+        cliente passa a **pedir** (`{"type":"ask","question":"..."}`) e o
+        produto responde: `progress` (esta a recuperar/sintetizar) e depois
+        `answer` (a mesma projecao que o `/v1/ask` entrega). O `ws.v1` so
+        tinha o `hello` ⇒ ⇒ um frame de progresso era uma alteracao do schema
+        ⇒ ⇒ o gate de drift reprovava ⇒ ⇒ o passo 7 do desenho ficava
+        bloqueado.
 
         ⚠️ O `/v1/events` (SSE) **fica**: sai de circulacao (ADR-0044 D-1),
         mas o endpoint vive (compatibilidade).
         """
+        started = time.perf_counter()
         auth = websocket.headers.get("authorization")
         if not auth or not auth.startswith("Bearer "):
             await _nega(websocket, 401, "bearer ausente")
@@ -231,16 +263,55 @@ def create_app() -> FastAPI:
                 "type": "hello",
                 "payload": _envelope(True, data={
                     "service": "athena",
-                    "protocol": "ws.v1",
+                    "protocol": "ws.v2",
                     "uptime_s": round(time.time() - STARTED_AT, 1),
                 }),
             })
-            # O dia zero: o cliente fala e o servidor fecha limpo. O stream de
-            # eventos e a Fase 1 — aqui o quadro e **um** frame e o fecho.
+            # O `ws.v2` (decisao do dono, 2026-11-10): o cliente **PEDE** e o
+            # produto responde em frames — `progress` ANTES da resposta e
+            # `answer` no fim. O fecho limpo (1000) mantem-se: um pedido, uma
+            # resposta, uma sessao.
+            #
+            # ⚠️ Aqui o `progress` **vale**: o LLM demora 12-25 s (medido
+            # 2026-11-10) ⇒ ⇒ sem o frame de progresso o cliente ficava 25 s
+            # a olhar para um socket mudo ⇒ ⇒ e a mutacao que prova o
+            # transporte: o `progress` sai **antes** da resposta.
             while True:
                 msg = await websocket.receive()
                 if msg["type"] == "websocket.disconnect":
                     break
+                texto = msg.get("text")
+                if texto is None and msg.get("bytes") is not None:
+                    texto = msg["bytes"].decode("utf-8", "replace")
+                pergunta = _pedido(texto or "")
+                if pergunta is None:
+                    # Uma fala que NAO e pedido: o dia zero — fecha limpo.
+                    await websocket.close(code=1000)
+                    break
+                await websocket.send_json({
+                    "type": "progress",
+                    "payload": _envelope(True, data={
+                        "stage": "a recuperar e a sintetizar",
+                        "question": pergunta,
+                    }),
+                })
+                # ⚠️ A MESMA pipeline do `/v1/ask` (ADR-0039 D1) — mas numa
+                # **thread**: a pipeline e bloqueante (o LLM), e bloquear o
+                # event loop mataria a sessao WS (e com ela o frame de
+                # progresso que acabamos de mandar).
+                out = await asyncio.to_thread(pipeline.run, pergunta)
+                with _LOCK:
+                    _LAST.update(question=pergunta, asked_at=time.time(), sources=out.sources,
+                                 degraded=out.turn.degraded)
+                await websocket.send_json({
+                    "type": "answer",
+                    "payload": _envelope(
+                        bool(out.answer.passages),
+                        data=out.as_envelope_data(),
+                        degraded=out.turn.degraded,
+                        started=started,
+                    ),
+                })
                 await websocket.close(code=1000)
                 break
         except WebSocketDisconnect:

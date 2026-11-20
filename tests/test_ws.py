@@ -2,7 +2,7 @@
 
 O espelho do `hefesto/tests/test_ws.py` — e o espelho **tem** de ser: a D-1
 da ADR-0044 diz que cada produto serve **o seu** `/v1/ws` no **mesmo** app
-FastAPI/uvicorn, e o `protocol` (`ws.v1`) e **comum** ⇒ ⇒ se um dos dois
+FastAPI/uvicorn, e o `protocol` (`ws.v2`) e **comum** ⇒ ⇒ se um dos dois
 divergir do outro, o protocoloWS **divergiu** ⇒ ⇒ ⇒ por isso os dois testes
 medem as **mesmas** coisas.
 
@@ -123,7 +123,7 @@ def test_com_bearer_recebe_1_frame_hello(servidor):
     payload = frame["payload"]
     assert payload["ok"] is True, payload
     assert payload["data"]["service"] == "athena", payload
-    assert payload["data"]["protocol"] == "ws.v1", payload
+    assert payload["data"]["protocol"] == "ws.v2", payload
     assert payload["degraded"] == [], payload
     assert set(payload) == {"ok", "data", "error", "ms", "degraded"}, payload
 
@@ -137,6 +137,75 @@ def test_a_sessao_fecha_limpo_quando_o_cliente_fala(servidor):
             "Authorization": f"Bearer {TOKEN}"}, open_timeout=5) as ws:
             await asyncio.wait_for(ws.recv(), timeout=5)   # o hello
             await ws.send("ja chega")                       # o cliente fala
+            with pytest.raises(ConnectionClosedOK):
+                await asyncio.wait_for(ws.recv(), timeout=5)
+
+    asyncio.run(cenario())
+
+
+def test_o_pedido_responde_com_progress_e_answer(servidor, monkeypatch):
+    """O `ws.v2`: o cliente **PEDE** e o produto responde em frames.
+
+    O `progress` sai **antes** da resposta ⇒ ⇒ e o que prova que o WS
+    transporta **evento** e nao so resposta (desenho §8, passo 7).
+
+    ⚠️ A pipeline e **falsificada** aqui: o turno real chama o LLM (12-25 s
+    medidos, e a rede) ⇒ ⇒ o teste mede o **protocolo**, nao o motor. O LLM
+    no loop e medido ao vivo, a parte (`bridge/scripts/provar-protocolo-ws.py`
+    e a prova `POST /v1/ask`).
+    """
+    url, _ = servidor
+
+    class _TurnFalso:
+        degraded: list[str] = []
+
+    class _AnswerFalso:
+        passages = ["S1"]
+        text = "resposta"
+
+    class _OutcomeFalso:
+        turn = _TurnFalso()
+        answer = _AnswerFalso()
+        sources = []
+
+        def as_envelope_data(self):
+            return {"question": "o que e o ws?", "answer": "resposta"}
+
+    monkeypatch.setattr("athena.service.pipeline.run", lambda pergunta: _OutcomeFalso())
+
+    async def cenario():
+        async with websockets.connect(url, additional_headers={
+            "Authorization": f"Bearer {TOKEN}"}, open_timeout=5) as ws:
+            hello = json.loads(await asyncio.wait_for(ws.recv(), timeout=5))
+            assert hello["type"] == "hello", hello
+            assert hello["payload"]["data"]["protocol"] == "ws.v2", hello
+            await ws.send(json.dumps({"type": "ask", "question": "o que e o ws?"}))
+            frames = []
+            while True:
+                bruto = await asyncio.wait_for(ws.recv(), timeout=5)
+                f = json.loads(bruto)
+                frames.append(f)
+                if f["type"] == "answer":
+                    break
+            return frames
+
+    frames = asyncio.run(cenario())
+    tipos = [f["type"] for f in frames]
+    assert tipos == ["progress", "answer"], tipos
+    assert frames[0]["payload"]["data"]["stage"], frames[0]
+    assert frames[1]["payload"]["ok"] is True, frames[1]
+    assert frames[1]["payload"]["data"]["answer"] == "resposta", frames[1]
+
+
+def test_uma_fala_que_nao_e_pedido_fecha_limpo(servidor):
+    """Uma mensagem que **nao** e pedido nao produz frames: fecha limpo."""
+    url, _ = servidor
+
+    async def cenario():
+        async with websockets.connect(url, additional_headers={
+            "Authorization": f"Bearer {TOKEN}"}, open_timeout=5) as ws:
+            await asyncio.wait_for(ws.recv(), timeout=5)
+            await ws.send("ja chega")
             with pytest.raises(ConnectionClosedOK):
                 await asyncio.wait_for(ws.recv(), timeout=5)
 
