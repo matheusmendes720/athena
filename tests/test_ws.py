@@ -37,6 +37,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 import uvicorn
@@ -157,16 +158,19 @@ def test_o_pedido_responde_com_progress_e_answer(servidor, monkeypatch):
     url, _ = servidor
 
     class _TurnFalso:
-        degraded: list[str] = []
+        # ClassVar: um default mutavel num atributo de classe e partilhado
+        # (ruff RUF012). Estas classes sao **falsas** (a pipeline esta
+        # falsificada), mas a regra nao sabe disso.
+        degraded: ClassVar[list[str]] = []
 
     class _AnswerFalso:
-        passages = ["S1"]
-        text = "resposta"
+        passages: ClassVar[list[str]] = ["S1"]
+        text: ClassVar[str] = "resposta"
 
     class _OutcomeFalso:
-        turn = _TurnFalso()
-        answer = _AnswerFalso()
-        sources = []
+        turn: ClassVar[_TurnFalso] = _TurnFalso()
+        answer: ClassVar[_AnswerFalso] = _AnswerFalso()
+        sources: ClassVar[list[str]] = []
 
         def as_envelope_data(self):
             return {"question": "o que e o ws?", "answer": "resposta"}
