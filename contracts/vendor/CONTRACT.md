@@ -43,7 +43,7 @@ excludes: [inference-stack, knowledge-vault]
 > re-medição abaixo.
 >
 > ✅ **Re-medido 2026-11-09 — o catch-up começou, e é parcial:** o `/v1/ws` **existe nos DOIS
-> produtos** (`hefesto/src/hefesto/service.py:276` · `athena/src/athena/service.py:202`) e o
+> produtos** (`hefesto/src/hefesto/service.py:310` · `athena/src/athena/service.py:224`) e o
 > `websockets` **está declarado** (`hefesto/pyproject.toml:23`) ⇒ ⇒ medido ao vivo
 > (`hefesto/ops/provar-ws.py` · `athena/ops/provar-ws.py`): sem bearer ⇒ **401** · com bearer ⇒
 > **1 frame** `{"type":"hello","payload":{envelope}}` · 2.º cliente do mesmo token ⇒ **409** ·
@@ -57,13 +57,22 @@ excludes: [inference-stack, knowledge-vault]
 > `hefesto/contracts/vendor/ws-protocol.schema.json`) com o **`sha256` declarado** no
 > `contracts/MANIFEST.json` de cada um · ⇒ **medido ao vivo**
 > (`bridge/scripts/provar-protocolo-ws.py`): o hash da cópia é **igual** ao do canónico nos
-> **dois** (`250df9d80e88…`) · o portão de drift **passa** (rc=0, zero achados) contra o
+> **dois** (`2bb1adad102a…` — o `ws.v2`, re-vendido em 2026-11-11) · o portão de drift **passa** (rc=0, zero achados) contra o
 > canónico no commit declarado · e o **`echo`** (a cópia adulterada) ⇒ **rc=1**, a **nomear**
 > o ficheiro e os **dois hashes** ⇒ ⇒ **o gate de drift por hash EXISTE**
-> (`bridge/scripts/contract-drift-check.py`, o **gate 1.1.0**) ⇒ ⇒ **o que continua atrás:
-> só o TUI Go.**
+> (`bridge/scripts/contract-drift-check.py`, o **gate 1.1.0**) ⇒ ⇒ **e o TUI Go já fala o
+> `ws.v2`** (medido 2026-11-11: `hefesto/ops/provar-tui.py` ⇒ **7/7**, com o `ask` a mostrar
+> «a pensar» e «a responder» e os frames `progress` e `answer`).
 > Decisão: [`../adr/ADR-0047-o-protocolo-ws-e-um-artefacto-versionado.md`](../adr/ADR-0047-o-protocolo-ws-e-um-artefacto-versionado.md)
 > (✅ aceite 2026-11-09) · medição: [`REGISTRY.md`](./REGISTRY.md) **F-74**.
+>
+> ⚠️ **O `protocol` é `ws.v2` desde 2026-11-11** (decisão do dono em 2026-11-10):
+> o vocabulário emitido são **três** frames (`hello`, `progress`, `answer`) e o
+> **cliente passa a pedir** (`{"type":"ask","question":"..."}`). ⇒ ⇒ o `progress`
+> sai **antes** da resposta — é o que prova que o WS transporta **evento** e não
+> só resposta ⇒ ⇒ e o `ws.v1` (só o `hello`) fica como história.
+> Decisão: [`../adr/ADR-0049-o-protocolo-sobe-para-ws-v2.md`](../adr/ADR-0049-o-protocolo-sobe-para-ws-v2.md)
+> (✅ aceite 2026-11-10).
 >
 > ⚠️ **Topologia (decisão do dono, 2026-11-04).** Este PC **deixa de ser o host de produto**: passa a ser o **cockpit** — opera, transporta e guarda o substrato. Os produtos (`hefesto/` · `athena/` · `telegram/`) migram **inteiros** para repos cloud-native num servidor **Linux** dedicado (`docs/adr/ADR-0040-produtos-cloud-native-em-repos-proprios.md`, D-1..D-12). **Medido 2026-11-05:** a migração **ainda não aconteceu** — os três produtos continuam aqui, o VPS `167.233.192.242:22` não responde, e 9 das 10 rotas do tailnet dão **502**. Canónico: `docs/DESIGN-SYSTEM.html` §L10.
 >
@@ -114,7 +123,7 @@ excludes: [inference-stack, knowledge-vault]
 | Transporte | **No servidor**, o TLS é o **do próprio serviço** — o `tailscale serve` local **deixa de ser o plano de dados dos produtos** (`docs/adr/ADR-0040-produtos-cloud-native-em-repos-proprios.md:183`, D-2). **No cockpit**, o invariante continua: `tailscale serve` com bind `127.0.0.1` — **nunca** `0.0.0.0` |
 | Rota | uma por app: `/athena`, `/hefesto` — **ao lado** das existentes, nunca no lugar |
 | Auth | `Authorization: Bearer <token>`; o token **nunca** no código, nunca no git |
-| Superfície assíncrona | `/v1/ws` **em cada produto**, no **mesmo** app FastAPI/uvicorn — **nenhum** serviço novo; o SSE de `/v1/events` **deixa de ser a via de progresso** ([`../adr/ADR-0044-o-ws-substitui-o-sse-e-o-tui-em-go.md`](../adr/ADR-0044-o-ws-substitui-o-sse-e-o-tui-em-go.md) D-1 · D-2). ⛔ **não implementada** — medido 2026-11-08: **nenhum** dos dois produtos tem rota de WS ⇒ ✅ **medido 2026-11-09: implementada nos DOIS** (`hefesto/src/hefesto/service.py:276` · `athena/src/athena/service.py:202`) |
+| Superfície assíncrona | `/v1/ws` **em cada produto**, no **mesmo** app FastAPI/uvicorn — **nenhum** serviço novo; o SSE de `/v1/events` **deixa de ser a via de progresso** ([`../adr/ADR-0044-o-ws-substitui-o-sse-e-o-tui-em-go.md`](../adr/ADR-0044-o-ws-substitui-o-sse-e-o-tui-em-go.md) D-1 · D-2). ⛔ **não implementada** — medido 2026-11-08: **nenhum** dos dois produtos tem rota de WS ⇒ ✅ **medido 2026-11-09: implementada nos DOIS** (`hefesto/src/hefesto/service.py:310` · `athena/src/athena/service.py:224`) |
 | Auth no WS | o **mesmo** bearer, no header `Authorization` do **handshake** — **nunca** na query string; **um token ⇒ uma sessão WS activa** por produto (o 2.º cliente do mesmo token ⇒ **409**) (D-4). ⚠️ o **portão de 30/h do push do bot** é **pré-requisito** do WS, não uma melhoria posterior (D-6) |
 | Prefixo | o servidor MCP do `knowledge` usa `/knowledge/mcp`; a app usa `/athena/<rota>` e o proxy **não** faz strip do prefixo (medido: `--set-path` faz strip) ⇒ o app monta a URL já com o prefixo |
 | Idempotência | instalar a rota é idempotente e **verificada por HTTP**, não por `tailscale serve status` — [`bridge/scripts/site-route.ps1`](../../bridge/scripts/site-route.ps1) (`-Path /athena -Port 27210`) |
@@ -147,7 +156,7 @@ Envelope único, para as duas apps:
 | `/v1/artifacts/{artifact_id}` | GET | ❌ | ✅ | um artefacto |
 | `/v1/diff/{artifact_id}` | GET | ❌ | ✅ | o diff de um artefacto |
 | `/v1/events` | GET (SSE) | ✅ | ❌ | ⚠️ **sai de circulação** — o progresso passa ao `/v1/ws` (ADR-0044 D-1). ⚠️ medido 2026-11-08: **ninguém** consumia esta rota |
-| `/v1/ws` | WS (upgrade) | ✅ | ✅ | **a** superfície assíncrona: progresso e comando assíncrono (ADR-0044 D-1 · D-2). ✅ **existe nos dois desde 2026-11-09** — o handshake recusa **401** (bearer ausente/errado, e **nunca** na query string) e **409** (um token ⇒ uma sessão); com bearer ⇒ **1 frame** `{"type":"hello","payload":{envelope}}`, e o `protocol` é **comum** (`ws.v1`) ⇒ ⇒ o `service` é o que difere ⇒ ✅ **medido 2026-11-09: o frame é validado contra um schema versionado** — o canónico `ws-protocol.schema.json` (JSON Schema Draft 2020-12) vive na **raiz do repo**, está copiado em `athena/contracts/vendor/` e `hefesto/contracts/vendor/`, e o **`sha256`** está declarado no `contracts/MANIFEST.json` de cada produto ⇒ ⇒ **um `type` novo é uma alteração do schema** ⇒ o gate de drift por hash **reprova** até o canónico e a cópia coincidirem (ADR-0047) |
+| `/v1/ws` | WS (upgrade) | ✅ | ✅ | **a** superfície assíncrona: progresso e comando assíncrono (ADR-0044 D-1 · D-2). ✅ **existe nos dois desde 2026-11-09** — o handshake recusa **401** (bearer ausente/errado, e **nunca** na query string) e **409** (um token ⇒ uma sessão); com bearer ⇒ **1 frame** `{"type":"hello","payload":{envelope}}`, e o `protocol` é **comum** ⇒ ⇒ o `service` é o que difere ⇒ ✅ **medido 2026-11-09: o frame é validado contra um schema versionado** — o canónico `ws-protocol.schema.json` (JSON Schema Draft 2020-12) vive na **raiz do repo**, está copiado em `athena/contracts/vendor/` e `hefesto/contracts/vendor/`, e o **`sha256`** está declarado no `contracts/MANIFEST.json` de cada produto ⇒ ⇒ **um `type` novo é uma alteração do schema** ⇒ o gate de drift por hash **reprova** até o canónico e a cópia coincidirem (ADR-0047) ⇒ ⇒ ✅ **medido 2026-11-11: o `protocol` é `ws.v2` e o vocabulário emitido são TRÊS frames** (`hello`, `progress`, `answer`) — **decisão do dono em 2026-11-10** ([ADR-0048](../adr/ADR-0049-o-protocolo-sobe-para-ws-v2.md)) ⇒ ⇒ o **cliente pede** (`{"type":"ask","question":"..."}` — o `#/$defs/request`, que **não** é um frame: ainda não há resposta) e o produto responde `progress` (está a trabalhar) e `answer` (a projecção do turno) ⇒ ⇒ um pedido, uma resposta, uma sessão (o `answer` chega e o servidor fecha limpo, 1000) ⇒ ⇒ ⚠️ o **Hefesto** é **só leitura**: o `ask` responde o estado do loop e **nunca** dispara execução (o disparo fica no Telegram, com o humano) |
 
 ⚠️ **O envelope é o contrato comum; as rotas NÃO são.** Este documento **dizia** que as
 duas apps implementavam a mesma lista — e a medição de **2026-11-08** mostra que a

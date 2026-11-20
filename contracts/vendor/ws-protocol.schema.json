@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/matheusmendes720/mobile-harness/ws-protocol.schema.json",
-  "title": "Protocolo WS - ws.v1 (o frame, o envelope e o vocabulario)",
-  "description": "O protocolo de WebSocket que Athena e Hefesto implementam em /v1/ws. Este ficheiro e o CANONICO: vive na raiz deste repo, ao lado do product.md (o guarda-chuva cross-app), e e copiado para athena/contracts/vendor/ e hefesto/contracts/vendor/ pelo gate de drift (bridge/scripts/contract-drift-check.py --vendor), que grava o sha256 de cada copia em contracts/MANIFEST.json. Medido 2026-11-09: o `protocol` que os dois produtos anunciam no handshake e a MESMA string (`ws.v1`) - o que difere entre eles e o `service` -, mas uma string nao amarra nada: um produto pode mudar a forma do frame e manter `ws.v1` escrito. Este schema e o que amarra. RAIZ = o que um PRODUTO pode EMITIR; #/$defs/frame = o que um CLIENTE tem de ACEITAR. Regra de governanca: um tipo de frame novo e uma alteracao deste schema => o gate de drift reprova => obriga a re-vender => as duas copias nunca divergem em silencio. Regra do cliente: um `type` desconhecido e IGNORADO (nunca derruba a sessao) - o envelope degrada, o cliente mostra.",
+  "title": "Protocolo WS - ws.v2 (o frame, o envelope, o pedido e o vocabulario)",
+  "description": "O protocolo de WebSocket que Athena e Hefesto implementam em /v1/ws. Este ficheiro e o CANONICO: vive na raiz deste repo, ao lado do product.md (o guarda-chuva cross-app), e e copiado para athena/contracts/vendor/ e hefesto/contracts/vendor/ pelo gate de drift (bridge/scripts/contract-drift-check.py --vendor), que grava o sha256 de cada copia em contracts/MANIFEST.json. Medido 2026-11-09: o `protocol` que os dois produtos anunciam no handshake e a MESMA string (`ws.v1`) - o que difere entre eles e o `service` -, mas uma string nao amarra nada: um produto pode mudar a forma do frame e manter `ws.v1` escrito. Este schema e o que amarra. RAIZ = o que um PRODUTO pode EMITIR; #/$defs/frame = o que um CLIENTE tem de ACEITAR. Regra de governanca: um tipo de frame novo e uma alteracao deste schema => o gate de drift reprova => obriga a re-vender => as duas copias nunca divergem em silencio. Regra do cliente: um `type` desconhecido e IGNORADO (nunca derruba a sessao) - o envelope degrada, o cliente mostra. ⚠️ 2026-11-10 (decisao do dono): o `protocol` SOBE para `ws.v2` e o vocabulario emitido ganha `progress` e `answer` (o `hello` fica). Medido 2026-11-10: em `ws.v1` o vocabulario emitido tinha SO o `hello` => um frame de progresso era uma alteracao do schema => o gate reprovava => o passo 7 do desenho (`docs/app-foundation/DESIGN-ws-tui-dual-branch.md` §8) ficava bloqueado. O `ws.v2` acrescenta tambem o sentido contrario ao protocolo: o cliente PEDE (`#/$defs/request`), e o produto responde em frames.",
   "$ref": "#/$defs/emitted_frame",
   "$defs": {
     "envelope": {
@@ -48,11 +48,28 @@
         "payload": { "$ref": "#/$defs/envelope" }
       }
     },
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "question"],
+      "description": "O PEDIDO do cliente ao produto (ws.v2). ⚠️ **NAO e um frame**: um frame e sempre servidor->cliente e o seu payload e sempre o envelope; o pedido nao tem envelope (nao ha resposta ainda). Medido 2026-11-11: o `ws.v1` so tinha o sentido servidor->cliente (o cliente abria e o servidor mandava o `hello`); o `ws.v2` fecha o ciclo - o cliente pergunta e o produto responde em frames (`progress` e depois `answer`).",
+      "properties": {
+        "type": {
+          "const": "ask",
+          "description": "O tipo do pedido. `ask` e o unico (o `ws.v2` nao tem `stop` nem `subscribe`: o produto responde a um pedido e fecha a sessao)."
+        },
+        "question": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A pergunta. Vem em texto simples, nao em JSON aninhado - o pedido e **para o homem**, e o produto e que decide o que fazer com ele."
+        }
+      }
+    },
     "hello_frame": {
       "type": "object",
       "additionalProperties": false,
       "required": ["type", "payload"],
-      "description": "O frame do handshake - o UNICO que os dois produtos emitem hoje (medido 2026-11-09: 1 frame, depois fecho limpo com codigo 1000).",
+      "description": "O frame do handshake - o primeiro de sempre (medido 2026-11-09: 1 frame, depois fecho limpo com codigo 1000; em `ws.v2` o fecho limpo vem **depois** da resposta ao pedido).",
       "properties": {
         "type": { "const": "hello" },
         "payload": {
@@ -72,8 +89,8 @@
                   "description": "O PRODUTO. E o que difere entre os dois."
                 },
                 "protocol": {
-                  "const": "ws.v1",
-                  "description": "O PROTOCOLO. O mesmo nos dois produtos - e o `service` que difere."
+                  "const": "ws.v2",
+                  "description": "O PROTOCOLO. O mesmo nos dois produtos - e o `service` que difere. ⚠️ 2026-11-10 (decisao do dono): sobe de `ws.v1` porque o vocabulario emitido ganhou `progress` e `answer`."
                 },
                 "uptime_s": {
                   "type": "number",
@@ -89,10 +106,59 @@
         }
       }
     },
+    "progress_frame": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "payload"],
+      "description": "O frame de PROGRESSO (ws.v2): o produto diz que **esta a trabalhar** antes de ter a resposta. E o que distingue 'o WS transporta EVENTO' de 'o WS so traz resposta' (desenho §8, passo 7).",
+      "properties": {
+        "type": { "const": "progress" },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["ok", "data", "error", "ms", "degraded"],
+          "properties": {
+            "ok": { "const": true },
+            "data": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["stage"],
+              "description": "ONDE o produto esta. O `stage` e texto livre (o cliente mostra-o); a pergunta vai anexada para o cliente poder confirmar que o progresso e **dele**.",
+              "properties": {
+                "stage": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "O passo corrente: 'a recuperar', 'a sintetizar', 'a ver o estado'..."
+                },
+                "question": {
+                  "type": "string",
+                  "description": "A pergunta a que este progresso responde."
+                }
+              }
+            },
+            "error": { "type": "null" },
+            "ms": { "type": ["number", "null"] },
+            "degraded": { "type": "array", "items": { "type": "string" } }
+          }
+        }
+      }
+    },
+    "answer_frame": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "payload"],
+      "description": "O frame da RESPOSTA (ws.v2): o `data` e a **projecao do turno** - a mesma que a superficie HTTP entrega no `/v1/ask` (a Athena) ou no `/v1/status` (o Hefesto, que e so leitura).",
+      "properties": {
+        "type": { "const": "answer" },
+        "payload": { "$ref": "#/$defs/envelope" }
+      }
+    },
     "emitted_frame": {
-      "description": "O que um PRODUTO pode emitir em ws.v1. Hoje: so o `hello` (o dia zero, medido 2026-11-09). Um tipo novo entra aqui => o schema muda => o gate de drift reprova => obriga a re-vender nos dois produtos (e a re-vender obriga a decidir se o `protocol` sobe para ws.v2).",
+      "description": "O que um PRODUTO pode emitir em ws.v2: o `hello`, o `progress` e o `answer`. ⚠️ 2026-11-10 (decisao do dono): em `ws.v1` isto era so o `hello` (o dia zero, medido 2026-11-09). Um tipo novo entra aqui => o schema muda => o gate de drift reprova => obriga a re-vender nos dois produtos.",
       "oneOf": [
-        { "$ref": "#/$defs/hello_frame" }
+        { "$ref": "#/$defs/hello_frame" },
+        { "$ref": "#/$defs/progress_frame" },
+        { "$ref": "#/$defs/answer_frame" }
       ]
     }
   }

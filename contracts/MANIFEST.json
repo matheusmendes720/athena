@@ -7,16 +7,16 @@
   },
   "source": {
     "repo": "matheusmendes720/mobile-harness",
-    "ref": "04305180036b220efd951c154c72617940387591",
+    "ref": "8f27826bf4041133cfc0870d424a15797c9b8361",
     "branch": "main"
   },
   "files": [
     {
       "local": "contracts/vendor/CONTRACT.md",
       "source_path": "docs/app-foundation/CONTRACT.md",
-      "sha256": "ab37a6ec312f818d6c2a47e733e005c5cd1362633ea908c8121a055b50067718",
-      "bytes": 23718,
-      "lines": 259
+      "sha256": "d98f82c519675470766ad452bddbcadce653c4099ca7a4018a0a1131746526e7",
+      "bytes": 25159,
+      "lines": 268
     },
     {
       "local": "contracts/vendor/product.md",
@@ -28,25 +28,10 @@
     {
       "local": "contracts/vendor/ws-protocol.schema.json",
       "source_path": "ws-protocol.schema.json",
-      "sha256": "250df9d80e88540ca34b22bda6908390d1a61cc00a59844a7fb585d381739ec5",
-      "bytes": 5425,
-      "lines": 99
+      "sha256": "2bb1adad102a12477e2f435901d7281253ccbc00853f7f0d0c87f7d79c57697d",
+      "bytes": 9292,
+      "lines": 165
     }
   ],
-  "code": [
-    {
-      "local": "tools/contract-drift-check.py",
-      "source_path": "bridge/scripts/contract-drift-check.py",
-      "sha256": "e43ca072e21ff740a0363b2716d8c2dfc41b66383b782ad22f3dbeeb13b924b3",
-      "bytes": 76373,
-      "lines": 1758
-    },
-    {
-      "local": "docs/specs/TEMPLATE.md",
-      "source_path": "athena/docs/specs/TEMPLATE.md",
-      "sha256": "1aa2dba231a0c0b77c4b4a92c4021b7312a8c8b2c729ed4e486209a7321ca90f",
-      "bytes": 762,
-      "lines": 43
-    }
-  ]
+  "code": []
 }
