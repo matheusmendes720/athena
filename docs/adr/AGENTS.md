@@ -1,7 +1,8 @@
-# AGENTS.md — `athena/docs/adr/`
+# AGENTS.md — `docs/adr/`
 
-**Escopo:** as **9 ADRs** do pacote da Athena (V2.2) — a casa de cada decisão que este pacote decide, pela [ADR-0017 D2](../../../docs/adr/ADR-0017-um-registro-canonico-de-decisoes.md) (*"o ADR mora no pacote que o decide"*).
+**Escopo:** as **9 ADRs** do pacote da Athena — a casa de cada decisão que este pacote decide, pela ADR-0017 D2 (*"o ADR mora no pacote que o decide"*; a ADR-0017 vive no cockpit).
 **Pai:** [`../AGENTS.md`](../AGENTS.md) — as regras do escopo; este arquivo **não** as repete.
+**Repo:** standalone (`matheusmendes720/athena`, HEAD `9e1eda6`, main).
 **Medido em:** 2026-11-02, PC `FLYTWIST` (working tree sujo, sem commit) — as **8 ADRs** desta pasta · **2026-11-04** (as **9** ADRs, com a contagem de linhas re-medida).
 **Marca de evidência:** `✅ verificado · ⚠️ crido, não provado · ❌ falsificado · ⛔ ausente · ◐ parcial`
 
@@ -21,7 +22,7 @@
 
 ✅ **Todas as 9 estão 🟡 `proposto` e nenhuma está assinada** (medido 2026-11-04, campo `Status` do cabeçalho das 9) ⇒ nenhuma decisão deste pacote está **em vigor**.
 
-✅ As 9 **já constam do índice canônico** [`../../../docs/adr/00_INDEX.md`](../../../docs/adr/00_INDEX.md) — a ADR-0017 D6 obriga: *"todo ADR do repo, de qualquer pacote, aparece no índice canônico"*.
+✅ As 9 constam do índice canônico (`docs/adr/00_INDEX.md` no **cockpit**) — a ADR-0017 D6 obriga: *"todo ADR do repo, de qualquer pacote, aparece no índice canônico"*.
 
 ## O FORMATO DA CASA
 
@@ -31,18 +32,15 @@
 - **ADR-0017 D3:** nenhum ADR existente é renumerado ⇒ os ids deste pacote nunca se mexem.
 - **ADR-0017 D2:** o ADR **vive** no pacote que o decide ⇒ decisão da Athena fica aqui; o índice é onde se consulta.
 
-## TOPOLOGIA (decisão do dono, 2026-11-02)
+## TOPOLOGIA (standalone, 2026-11-29)
 
-- O canon da decisão (aplicações de nuvem distintas sobre um substrato compartilhado) está no card raiz [`../../../AGENTS.md`](../../../AGENTS.md) e na [ADR-0040](../../../docs/adr/ADR-0040-produtos-cloud-native-em-repos-proprios.md) (🟡 proposta) — **ambos fora deste pacote**.
-- ❌ **Falsificado em 2026-11-02**: *"os clientes são escopos deste repo, não projetos separados"* — sobrevive em [`ADR-0034`](./ADR-0034-a-fase-10-delivery-e-a-disciplina-cross-scope.md) linha 54. A frase estava certa até essa data.
-- ⚠️ **A separação não foi executada**: continua **um único `.git`**, `HEAD = ad2cd83` (medido 2026-11-02, `.git/refs/heads/main`).
-- **Local a este pacote:** pela ADR-0040 (linha 380) a pipeline `use case -> REQ -> spec -> código -> gate -> prova` **nasce na Athena** e é promovida ao padrão dos três produtos; o cluster da Athena **não entra** no caminho (Q-9, ADR-0040 linha 416) — o que a [`ADR-0036`](./ADR-0036-o-cluster-e-projetado-nao-construido.md) D1 já antecipou.
-- **Próximo id livre: `ADR-0045`** (os ids de 4 dígitos `0001..0044` já estão todos usados — `ADR-0043` e `ADR-0044` já existem no índice canônico; medido 2026-11-08 na listagem dos **51** arquivos ADR do repo). ⚠️ [`../../../docs/deep-dive/D7-canoe.md:82`](../../../docs/deep-dive/D7-canoe.md) (medido 2026-11-02 16:41) ainda diz que o próximo livre é `ADR-0041` — **já existe** (é a ADR-0041 desta pasta) ⇒ **está desatualizado**.
+Este repo é **standalone** desde a migração **ADR-0046** — ❌ "a separação não foi executada / um único `.git` HEAD ad2cd83" está **falsificado**. As 9 ADRs desta pasta são as decisões **do pacote Athena**; a pipeline `use case → REQ → spec → código → gate → prova` nasce aqui (ADR-0040) e o cluster não entra no caminho (ADR-0036 D1). O **índice canônico** e as ADRs transversais (0017/0040/0043/0044/0046/0047/0048/0049) vivem no **cockpit** `mobile-harness`, não aqui.
+- **Próximo id livre: `ADR-0050`** (namespace partilhado com o cockpit; o índice canônico lista até `ADR-0049`, medido 2026-11-29). Esta pasta tem `0033..0039` + `0041` + `0042`. ⚠️ O card anterior dizia `0045` — **datado**.
 
 ## ONDE A CADEIA QUEBRA
 
 - ⛔ **Nenhuma das 9 está assinada** ⇒ o pacote tem decisões propostas, nenhuma em vigor.
-- ✅ **O gap G1 da ADR-0039 está fechado por código**: o ADR diz *"o journal M1 nunca é escrito"* (linha 22) e hoje `pipeline.run()` grava o turno (`athena/src/athena/pipeline.py:184`, `athena/src/athena/pipeline.py:248`) ⇒ o journal tem **2 turnos** (medido 2026-11-02). ⇒ **é a ADR que precisa de atualização**, não o código.
+- ✅ **O gap G1 da ADR-0039 está fechado por código**: o ADR diz *"o journal M1 nunca é escrito"* e hoje `pipeline.run()` grava o turno (`pipeline.py:248`); `memory/turns.jsonl` existe (runtime, gitignored). ⇒ **é a ADR que precisa de atualização**, não o código.
 - ⛔ **A ADR-0038 D4 está pendente de decisão de outro repo**: *"a casa do gateway é uma decisão do repo, não da Athena"* ⇒ a enforcement do read-only **não tem dono** neste pacote.
 - ⚠️ **A ADR-0036 D3 está por fazer**: *"o gatilho tem de ser texto, e ainda não é"*.
 - ⛔ **A assinatura da arbitragem dos portões é pendente** ([`../requirements/09-decisoes-abertas.md`](../requirements/09-decisoes-abertas.md) **D-3**) ⇒ por isso existem **dois bindings** de `A-1..A-7` (ver o card pai).
@@ -50,9 +48,9 @@
 ## ANTI-PATTERNS
 
 - **Nunca** assinar uma ADR sozinho: `proposto` só vira decisão com o dono.
-- **Nunca** renumerar um id (ADR-0017 D3) nem reusar um id: o próximo é **0045**.
-- **Nunca** mover uma ADR para `docs/adr/` — a casa dela é este pacote (ADR-0017 D2).
-- **Nunca** criar `athena/docs/decisions/`: **não existe** e nunca foi a casa de nenhuma ADR.
+- **Nunca** renumerar um id (ADR-0017 D3) nem reusar um id: o próximo é **0050**.
+- **Nunca** mover uma ADR para o `docs/adr/` do cockpit — a casa dela é este pacote (ADR-0017 D2).
+- **Nunca** criar `docs/decisions/`: **não existe** e nunca foi a casa de nenhuma ADR.
 - **Nunca** ler uma ADR 🟡 como decisão em vigor — **9 de 9** estão propostas.
 - **Nunca** duplicar no índice uma decisão que já tem ADR aqui: o registro é único.
 
@@ -61,6 +59,6 @@
 | Pergunta | Onde |
 |---|---|
 | A decisão é o seu porquê | as 9 ADRs desta pasta |
-| O índice canônico (a consulta) | [`../../../docs/adr/00_INDEX.md`](../../../docs/adr/00_INDEX.md) |
+| O índice canônico (a consulta) | `docs/adr/00_INDEX.md` no **cockpit** `mobile-harness` |
 | As decisões **abertas** (o que falta assinatura) | [`../requirements/09-decisoes-abertas.md`](../requirements/09-decisoes-abertas.md) |
-| As ADRs **da raiz** (o namespace do produto) | [`../../../docs/adr/`](../../../docs/adr/) |
+| As ADRs transversais (0017/0040/0044/0046…) | `docs/adr/` no **cockpit** |
