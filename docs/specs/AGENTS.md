@@ -1,7 +1,8 @@
-# AGENTS.md — `athena/docs/specs/`
+# AGENTS.md — `docs/specs/`
 
-**Escopo:** as **8 specs** do pacote da Athena (V2.2) — o que o código **deve** fazer, escrito antes de o código existir. Onde a spec e o código **discordam**, a spec ganha.
+**Escopo:** as **8 specs** + **SPEC-09** (L0 qualidade) do pacote da Athena — o que o código **deve** fazer, escrito antes de o código existir. Onde a spec e o código **discordam**, a spec ganha.
 **Pai:** [`../AGENTS.md`](../AGENTS.md) — as regras do escopo; este arquivo **não** as repete.
+**Repo:** standalone (`matheusmendes720/athena`, HEAD `9e1eda6`).
 **Medido em:** 2026-11-02, PC `FLYTWIST` (working tree sujo, sem commit).
 **Marca de evidência:** `✅ verificado · ⚠️ crido, não provado · ❌ falsificado · ⛔ ausente · ◐ parcial`
 
@@ -12,13 +13,13 @@
 | [`SPEC-01-intake-and-intent.md`](./SPEC-01-intake-and-intent.md) | Intake: pergunta -> intenção, entidades, keyphrases | A-1 | 34 | 3 | ⛔ rascunho |
 | [`SPEC-02-planner-and-memory.md`](./SPEC-02-planner-and-memory.md) | O planner é as 4 camadas de memória | A-5 | 38 | 5 | ⛔ rascunho |
 | [`SPEC-03-retrieve.md`](./SPEC-03-retrieve.md) | A recuperação híbrida | A-2, A-4 | 51 | 4 | 🟡 casca ligada (braço denso pendente D-3) |
-| [`SPEC-04-grounding.md`](./SPEC-04-grounding.md) | O gate de grounding por chunk | A-3 | 58 | 4 | ⛔ rascunho |
+| [`SPEC-04-grounding.md`](./SPEC-04-grounding.md) | O gate de grounding por chunk | A-3 | 58 | 4 | 🟡 parcial (header, 2026-11-29) |
 | [`SPEC-05-resolve-fuzzy.md`](./SPEC-05-resolve-fuzzy.md) | A resolução fuzzy das arestas quebradas | A-4 | 35 | 4 | ⛔ rascunho |
 | [`SPEC-06-health-selfhealing.md`](./SPEC-06-health-selfhealing.md) | As 4 superfícies de auto-cura | A-6 | 38 | 4 | ⛔ rascunho |
-| [`SPEC-07-telegram-surface.md`](./SPEC-07-telegram-surface.md) | A superfície do Telegram da Athena | A-1, A-7 | **452** | 6 | ⛔ rascunho |
+| [`SPEC-07-telegram-surface.md`](./SPEC-07-telegram-surface.md) | A superfície do Telegram da Athena | A-1, A-7 | **452** | 6 | 🟡 em curso (header, 2026-11-29) |
 | [`SPEC-08-ops.md`](./SPEC-08-ops.md) | Supervisão, saúde e runbook | A-6 | 36 | 4 | ⛔ rascunho |
 
-**11 arquivos · 949 linhas** nesta pasta (as 8 specs + [`00_INDEX.md`](./00_INDEX.md) 87 + [`TEMPLATE.md`](./TEMPLATE.md) 43 + este card 77) — medido 2026-11-08, `splitlines()` por arquivo.
+**16 ficheiros · 2.049 linhas** (as 8 specs + [`00_INDEX.md`](./00_INDEX.md) + [`TEMPLATE.md`](./TEMPLATE.md) + este card + **[`SPEC-09-l0-qualidade/`](./SPEC-09-l0-qualidade/00_INDEX.md)** com 5 ficheiros, 1.099 linhas) — `git ls-files` + `wc -l`, 2026-11-29. ⚠️ Os headers reais: SPEC-04 🟡 parcial, SPEC-07 🟡 em curso, as outras 6 ⛔ rascunho (a coluna "índice" acima pode divergir do header).
 
 - ✅ **34 critérios** de aceitação nas 8 specs; **4 marcados `[x]`**, todos na SPEC-03 (✅ 2026-10-26) ⇒ **30 por fechar**.
 - ⛔ **0 dos 34 critérios tem id `REQ-AT-*`** ⇒ a **regra 4** do índice (*"o que está na spec e não está no PLAN não está requerido"*) é **inaplicável** (`00_INDEX.md:24`) — o próprio índice já o declara (`:26`).
@@ -38,14 +39,11 @@ O bloco fixo de uma spec (`SPEC-01:1-34` como referência):
 - **Regra de ouro** (`00_INDEX.md:85`): *"a spec descreve o que o código **deve** fazer; o código segue a spec, e quando discordam, a spec ganha"*.
 - **Regra 3**: mudou o contrato? muda a spec **no mesmo commit** (`00_INDEX.md:19`).
 - **Regra 2**: o critério é verificável (`00_INDEX.md:17`).
-- [`TEMPLATE.md`](./TEMPLATE.md) (43 linhas, 7 seções `## N.`) e o molde — **1 de 8** specs o segue; as outras 7 estão achatadas.
+- [`TEMPLATE.md`](./TEMPLATE.md) (43 linhas, 7 seções `## N.`) é o molde — **1 de 8** specs o segue; as outras 7 estão achatadas. ⚠️ **O TEMPLATE diz `Escopo: hefesto/`** (copiado do Hefesto, não corrigido — lido 2026-11-29).
 
-## TOPOLOGIA (decisão do dono, 2026-11-02)
+## TOPOLOGIA (standalone, 2026-11-29)
 
-- O canon da decisão (aplicações de nuvem distintas sobre um substrato compartilhado) está no card raiz [`../../../AGENTS.md`](../../../AGENTS.md) e na [ADR-0040](../../../docs/adr/ADR-0040-produtos-cloud-native-em-repos-proprios.md) (🟡 proposta) — **fora desta pasta**.
-- ❌ **Falsificado em 2026-11-02**: *"os clientes são escopos deste repo, não projetos separados"* — a frase estava certa até essa data. Nenhuma das 8 specs repete a frase.
-- ⚠️ **A separação não foi executada**: continua **um único `.git`**, `HEAD = ad2cd83` (medido 2026-11-02, `.git/refs/heads/main`).
-- **Local:** a spec é o contrato **do pacote Athena**; pela ADR-0040 (linha 380) a pipeline `use case -> REQ -> spec -> código -> gate -> prova` **nasce na Athena** e é promovida ao padrão dos três produtos.
+Repo **standalone** desde a migração **ADR-0046** — ❌ "a separação não foi executada / um único `.git`" está **falsificado**. A spec é o contrato **do pacote Athena**; a pipeline `use case → REQ → spec → código → gate → prova` nasce aqui (ADR-0040, no cockpit). ⚠️ Os headers da SPEC-07 ainda linkam `../../telegram/` e `../../docs/adr/ADR-0012` — **cross-repo (cockpit)**, quebrados como links relativos aqui.
 
 ## ONDE A CADEIA QUEBRA
 

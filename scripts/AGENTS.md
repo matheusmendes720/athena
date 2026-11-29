@@ -1,11 +1,10 @@
-# AGENTS.md — `athena/scripts/`
+# AGENTS.md — `scripts/`
 
-**Escopo:** as duas ferramentas de mao do escopo — enumerar a superficie de tools do MCP e localizar o bearer. Medido 2026-11-03 (`splitlines()` sobre `athena/scripts/*.py`): `list_mcp_tools.py` **97** · `find_bearer.py` **48** = **145** linhas.
-**Pai:** [`../AGENTS.md`](../AGENTS.md) — as regras do escopo; este card nao as repete.
-## TOPOLOGIA (local)
-As 2 sondas manuais sao a **bateria de sondagem** da aplicacao de nuvem **Athena** — o bloco canonico da decisao do dono (**2026-11-02**) esta no [card raiz](../../AGENTS.md) e na [`ADR-0040`](../../docs/adr/ADR-0040-produtos-cloud-native-em-repos-proprios.md) (🟡 **proposto**); localmente, sao **dela**.
-
-❌ *"escopos deste repo"* — **falsificado em 2026-11-02**; enquanto o MCP nao for local, estes probes continuam **intra-repo** (ver o bloco canonico no card raiz).
+**Escopo:** as duas ferramentas de mão do repo — enumerar a superfície de tools do MCP e localizar o bearer. `list_mcp_tools.py` **97** · `find_bearer.py` **48** = **145** linhas (wc -l, 2026-11-29).
+**Pai:** [`../AGENTS.md`](../AGENTS.md) — as regras do escopo; este card não as repete.
+**Repo:** standalone (`matheusmendes720/athena`, HEAD `9e1eda6`).
+## TOPOLOGIA (standalone, 2026-11-29)
+As 2 sondas manuais são a **bateria de sondagem** da Athena (repo standalone desde ADR-0046; ❌ "a separação não foi executada" está falsificado). O MCP do vault vive no **cockpit** `moblie_harness` (porta 27201) ⇒ o `find_bearer.py` lê o `state.json` de lá por caminho absoluto; estes probes são **cross-repo** por necessidade.
 
 ## OVERVIEW
 

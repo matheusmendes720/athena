@@ -1,9 +1,8 @@
-# AGENTS.md — `athena/docs/`
+# AGENTS.md — `docs/`
 
-**Escopo:** o **pipeline de planejamento por requisito** da Athena (V2.2) — 8 specs, 11 fases,
-62 requisitos, 7 gates. Onde a cadeia `use case -> REQ -> spec -> código -> gate -> prova`
-**se quebra**.
+**Escopo:** o **pipeline de planejamento por requisito** da Athena — 8 specs (+SPEC-09), 11 fases, 62 requisitos, 7 gates. Onde a cadeia `use case → REQ → spec → código → gate → prova` **se quebra**. **45** ficheiros versionados (git ls-files, 2026-11-29).
 **Pai:** [`../AGENTS.md`](../AGENTS.md) — as regras do escopo; este arquivo **não** as repete.
+**Repo:** standalone (`matheusmendes720/athena`, HEAD `9e1eda6`).
 **Medido em:** 2026-11-02, PC `FLYTWIST` (working tree sujo, sem commit) · **Reescrito:** 2026-11-02 (o card tinha 445 linhas).
 **Marca de evidência:** `✅ verificado · ⚠️ crido, não provado · ❌ falsificado · ⛔ ausente · ◐ parcial`
 
@@ -19,19 +18,16 @@ Esta pasta é a **única** do repo que guarda o caminho inteiro de um requisito 
 | REQs **sem** spec | **19** de 62 (BASE-01..07 · EVAL-01..05 · SURF-08..11 · RERANK-01..03) | 2026-11-02 (contador §3 — cobertos 43 · sem spec 19) |
 | ADRs do pacote | **9** (`ADR-0033`..`ADR-0039` + `ADR-0041` + `ADR-0042`), todas 🟡 **proposto** | 2026-11-04 (`ls athena/docs/adr/`) |
 | Itens do corpus de requisitos | **41** em **4 ondas** (16 · 9 · 11 · 5) | 2026-11-02 (contador §1; ids `RQ-01..RQ-41` em [`requirements/01-corpus.md`](./requirements/01-corpus.md)) |
-| Próximo id de ADR de 4 dígitos livre | **0045** (os ids de 4 dígitos `0001..0044` já estão usados; `ADR-0040` vive na raiz) | 2026-11-08 (listagem dos **51** arquivos ADR do repo: `docs/adr` 26 · `athena/docs/adr` 9 · `docs/transport-client-surfaces/adr` 7 · `pmo/docs/adr` 9) |
+| Próximo id de ADR livre | **0050** (namespace partilhado com o cockpit; o índice canônico lista até `ADR-0049`) | 2026-11-29 (índice canônico no cockpit) |
 
-## TOPOLOGIA (decisão do dono, 2026-11-02)
+## TOPOLOGIA (standalone, 2026-11-29)
 
-- O alvo passou a ser **aplicações de nuvem distintas** sobre um substrato compartilhado (decisão do dono, **2026-11-02**) — o canon está no card raiz [`../../AGENTS.md`](../../AGENTS.md), em [`docs/arquitetura/02-canon-stack-map.md`](../../docs/arquitetura/02-canon-stack-map.md) e na [ADR-0040](../../docs/adr/ADR-0040-produtos-cloud-native-em-repos-proprios.md) (🟡 **proposta**).
-- ❌ **Falsificado em 2026-11-02**: *"os clientes são escopos deste repo, não projetos separados"* — a frase estava certa até essa data; sobrevive em [`ADR-0034`](./adr/ADR-0034-a-fase-10-delivery-e-a-disciplina-cross-scope.md) linha 54.
-- ⚠️ **A separação não foi executada**: continua **um único `.git`**, `HEAD = ad2cd83` (medido 2026-11-02, `.git/refs/heads/main`).
-- **Local a esta subtree:** pela ADR-0040 (linha 380) a pipeline `use case -> REQ -> spec -> código -> gate -> prova` **nasce na Athena e é promovida** ao padrão dos três produtos; o cluster da Athena **não entra** no caminho (Q-9, ADR-0040 linha 416).
+Repo **standalone** desde a migração **ADR-0046** — ❌ "a separação não foi executada / um único `.git` HEAD ad2cd83" está **falsificado**. A pipeline `use case → REQ → spec → código → gate → prova` **nasce na Athena e é promovida** ao padrão dos três produtos (ADR-0040, no cockpit); o cluster não entra no caminho. O canon da stack e as ADRs transversais vivem no **cockpit** `mobile-harness`.
 
 ## ONDE A CADEIA QUEBRA
 
-- **O A-3 é um falso-verde**: o gate por chunk (`athena/src/athena/grounding.py:52`) devolve `UNGROUNDED` sempre (`TODO(SPEC-04)`) e **só o teste o chama** (medido 2026-11-02 por varredura de importadores: `athena/tests/test_grounding.py` é o único) ⇒ o caminho vivo usa o grounding **mecânico** (`athena/src/athena/pipeline.py:123`, `level: "mechanical"`).
-- **O A-6 é o falso-verde oposto**: `health.detect()` **levanta** `NotImplementedError` (`athena/src/athena/health.py:44`) e a pipeline apanha-o (`athena/src/athena/pipeline.py:227`) ⇒ a lista de auto-cura fica vazia; o teste passa **por causa** do erro (`athena/tests/test_health.py:12`).
+- **O A-3 já não é falso-verde por stub**: ❌ "grounding devolve UNGROUNDED sempre, só o teste chama" **falsificado** (2026-11-29) — `grounding.judge` é lexical frase-a-frase (`THRESHOLD_ANSWER=0.5`), **3** importadores de produção; `pipeline._grounding` projeta o veredito. SPEC-04 🟡 parcial.
+- **O A-6 já não é falso-verde**: ❌ "health.detect() levanta NotImplementedError" **falsificado** (2026-11-29) — `health.py` (**713**) tem detectores SH-1..4 + `repair_*` + `heal` reais; `test_health.py` tem **581** linhas.
 - **O A-5 continua sem artefacto**: `athena/memory/policy.json` **não existe** (medido 2026-11-02, `ls athena/memory/` ⇒ `athena/memory/.gitkeep` + `athena/memory/turns.jsonl`).
 - **O A-7 tem a rota e não tem o dado**: `/v1/status` devolve `{state, uptime_s, last_question, last_asked_at, degraded}` — sem `grounding_rate`, sem latência (medido 2026-11-02 em `athena/src/athena/service.py:143`).
 - **O journal já é de produção**: `pipeline.run()` (usada por `athena/src/athena/service.py:126` e `athena/src/athena/channel.py:41`) cria o `TurnsJournal` (`athena/src/athena/pipeline.py:184`) e grava o turno (`athena/src/athena/pipeline.py:248`) ⇒ o gap **G1** da ADR-0039 está fechado por código; o journal tem **2 turnos** (20 701 bytes).
@@ -64,7 +60,7 @@ Esta pasta é a **única** do repo que guarda o caminho inteiro de um requisito 
 ## ANTI-PATTERNS
 
 - **Nunca** citar "58 requisitos" ou "21 com prova" — o medido é **62 · 24 · 38**.
-- **Nunca** dizer "o gate A-3 passa" sem dizer **por que**: o gate por chunk é um stub que **só o teste chama**.
+- **Nunca** dizer "o gate A-3 passa" sem dizer **por que**: o grounding já é real (lexical, 2026-11-29), mas o critério A-3 (resposta sem chunk não sai) exige prova — SPEC-04 🟡 parcial.
 - **Nunca** marcar um REQ como `✅` por causa de um arquivo que existe: `athena/src/athena/bot.py` (31 linhas) existe e `bot.run()` levanta `NotImplementedError` (linha 31).
 - **Nunca** ler "a tabela de mapeamento" como a verdade — há **duas** neste escopo ([`specs/00_INDEX.md`](./specs/00_INDEX.md) e [`PLAN-phases.md`](./PLAN-phases.md) §13) e discordam no bloco `SURF`.
 - **Nunca** tratar `athena/memory/turns.jsonl` como arquivo ausente — existe, mas é artefacto local git-ignored, com **2 turnos** e não um contrato.
@@ -73,7 +69,7 @@ Esta pasta é a **única** do repo que guarda o caminho inteiro de um requisito 
 ## COMMANDS
 
 ```bash
-cd athena && PYTHONPATH=src C:/Python314/python.exe -m athena gate --json   # rc=0 => "ok": true
-C:/Python314/python.exe bridge/scripts/docs-check.py athena/docs/AGENTS.md athena/docs/adr/AGENTS.md athena/docs/specs/AGENTS.md athena/docs/requirements/AGENTS.md   # links + citações file:linha
+PYTHONPATH=src C:/Python314/python.exe -m athena gate --json   # rc=0 => "ok": true (A-1/A-2/A-4)
 ```
+⚠️ O gate de docs (`bridge/scripts/docs-check.py`) e o contador (`scripts/count-requirements.py`) vivem no **cockpit** `mobile-harness`, não aqui.
 

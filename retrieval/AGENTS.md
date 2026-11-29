@@ -1,78 +1,62 @@
-# AGENTS.md · `athena/retrieval`
-**Escopo:** o motor de retrieval promovido (W2, 2026-10-26) e o contrato que ele **contradiz**. E o diretorio mais denso do pacote: **58** arquivos o mencionam fora dele (**185** ocorrencias) - medido 2026-11-03, `git grep --untracked -l -F 'athena/retrieval/' -- ':!athena/retrieval'` + contagem por arquivo (46 arquivos / 130 ocorrencias se `.omo/` for excluido).
-**Pai:** [`../AGENTS.md`](../AGENTS.md), que tem as regras do escopo. Aqui so o motor: o que ele garante, o que ele paga e o que ele contradiz.
-**Medido:** 2026-10-31 (working tree), 2026-11-01 (ponteiros), **2026-11-02** (motor, casca e numeros re-medidos contra os arquivos) e **2026-11-03** (mencoes do diretorio e topologia).
-> **Fatos deste card sao do arquivo, nao do contrato.** `DESIGN.md` (965 linhas, 13 secoes) e o contrato; `vaultsearch.py` (706 linhas) e a implementacao. Onde os dois discordam, o card marca a divergencia em vez de escolher um lado.
-## TOPOLOGIA (decisao do dono, 2026-11-02)
-Este motor e **local** da aplicacao de nuvem **Athena** — um dos **tres** repos que saem deste repo (`hefesto/`, `athena/`, `telegram/`; ADR-0040 D-2) sobre o substrato compartilhado; o bloco canonico esta no [card raiz](../../AGENTS.md) e nao se repete aqui. IKIGAI e **externo** (outro repo do dono, `life-oss/life`) e nao entra na contagem de produtos deste repo.
-A separacao **nao foi executada**: um unico `.git`, HEAD `ad2cd83` (medido 2026-11-02). A frase antiga "escopos deste repo" e ❌ **falsificada em 2026-11-02**. A decisao esta redigida em [`ADR-0040`](../../docs/adr/ADR-0040-produtos-cloud-native-em-repos-proprios.md) (🟡 **proposto**, 2026-11-02).
-## OVERVIEW - o motor e o que ele deveria obedecer
-O motor (`vaultsearch.py`) e o documento que ele deveria obedecer (`DESIGN.md`). O motor **nao e pacote**: a casca o carrega por caminho, duas vezes (`../src/athena/retrieve.py:65,68` e `../src/athena/eval/measure.py:105`), e abre o indice **so para leitura** (`../src/athena/retrieve.py:191`, `file:...?mode=ro`).
-## WHERE TO LOOK - as cinco fontes do escopo
-- Contrato do motor: `DESIGN.md` (**965 linhas**, 13 secoes) · o motor: `vaultsearch.py` (**706 linhas**, 28.890 B, mtime 2026-11-02) · a promocao: `README.md`.
-- Benchmark do store vetorial: `bench_final.py` (precisa `usearch` + `hnswlib` + `sqlite-vec`).
-- Teste do braco denso: `test_dense.py` (precisa `numpy` + `CWD=retrieval`).
-## THE ENGINE - anatomia (`:NN` = linha de `vaultsearch.py`)
-### 1. Build (`build()`, `:366`)
-Apaga o artefato (`:367-371`), carrega `sqlite_vec` (`:373-379`) e roda o `SCHEMA` (`:41-140`): sem a extension o `CREATE VIRTUAL TABLE ... vec0` falha e o build **aborta**. PRAGMAs (`:42-46`, constantes do codigo): WAL, `synchronous=NORMAL`, `page_size=4096`, `mmap_size=256 MiB`, `temp_store=MEMORY`.
-Le o vault uma vez por arquivo (`:405-409`, so `.md`, sem `.obsidian`/`.trash`/`.git`/`_attachments`), deduplica por sha256 (`:395`, `dedupe_files()` `:347`), extrai frontmatter (`:414-419`) e grava `notes` + `chunks` + `fts_chunk` + `fts_cjk` (`:420-447`, 3x por nota, commit a cada 200); wikilinks saem do cache (`:453-467`), `fts_note` recebe `alias` = caminho (`:469`) e fecha com `wal_checkpoint(TRUNCATE)` + `optimize` + `VACUUM` (`:471-475`). **Custo** (contrato §0.2, medido 2026-10-26): build frio **341 s** e ~**90%** I/O de rede no `G:`; o motor nao tem cliente HTTP (imports `hashlib, json, os, re, sqlite3, time`, `:10-16`).
-### 2. Chunking ladder (`emit()`, `:268`)
-`chunk_note()` (`:306`) chama `emit()` com `MAX_TOKENS=512`, `OVERLAP_TOKENS=64`, `MIN_TOKENS=20` (`:23-25`) e a ordem **e** a regra: frontmatter vira chunk proprio (`:311-314`), H1/H2 dividem (`:161`), `n < 20` descarta (`:272-273`), `n <= 512` fecha em 1 (`:274-276`), fence de codigo grande e tabela markdown sao **atomicos** (`:194`, `:230`) e H3 faz sub-split primeiro (`:178`).
-O resto cai na janela deslizante (`:245`): janela 512, **passo 448** (`512-64`), com a linha do heading repetida no comeco. Token = `len(text.split())` (`:143`), **whitespace e nao BPE** (o contrato §2.2 sinaliza: sub-conta CJK, super-conta pontuacao). A **ultima sentenca** do chunk anterior entra so no `embed_text` (`:301,318-323`); `content_hash` cobre o texto guardado e `embed_hash` o enriquecido (`:324-325`); `CHUNK_OVERLAP_SENTENCES=1` (`:26`) e constante morta; CJK vira bigramas sobrepostos em `cjk_shard()` (`:331`).
-### 3. Braco lexical (`bm25_arm()`, `:507`)
-`build_match_expr()` (`:488`) fatia a query, preserva frases entre aspas, expande run Han em bigramas e junta tudo **com OR** (`:504`): o default do FTS5 e AND e uma pergunta de 3 termos colapsa para **0 linhas** (docstring `:508-510`, contrato §3.1), enquanto OR devolve 50.
-Consulta (`:515-517`): `bm25(fts_chunk, 5.0, 1.0)` com pesos **positivos** (heading 5.0, body 1.0) e `ORDER BY s` ascendente, porque no FTS5 `bm25()` e **menor = melhor**; `limit` = 50 e teto de **linhas**, e `totalRows` conta *matches*. O rank vem de `enumerate(rows, 1)` (`:518`), 1..50 dentro do top-50, e o RRF so le `val[0]`. O braco CJK (`:520-525`) roda **sem `bm25()`** ⇒ score 0.0 e rank de shard; `setdefault` (`:525`) ⇒ numa colisao o BM25 vence, mas o shard entra no mesmo dicionario com **peso 1.0**.
-### 4. Braco denso (`vector_arm()`, `:529`)
-So roda `if qvec is not None` (`:620`), e a casca chama `engine.search(con, query, k=k)` (`../src/athena/retrieve.py:193`) **sem `qvec`** ⇒ **o braco denso nunca executa em producao**. Consulta (`:538-540`): `SELECT chunk_id, distance FROM vec_chunk WHERE embedding MATCH ? AND k=50` sobre a tabela `vec0` (DDL `:130`); o `try/except` devolve `{}` (`:542-543`), entao `vec0` ausente ou erro de serializacao viram "nenhum hit", nao erro.
-A tabela `vec_chunk` **nunca recebe nada**: o motor nao tem `INSERT INTO vec_chunk` (census de literais SQL do arquivo) nem codigo de embedding; `EMBED_MODEL = "embo-01"` (`:21`) e constante morta.
-### 5. Fusao RRF (`rrf()`, `:546`)
-`RRFscore(d) = sum_i w_i / (k + rank_i(d))` com `k = RRF_K = 60` (`:22`), Cormack/Clarke/Buttcher, SIGIR 2009 (contrato §5.1). Assinatura (`:556-563`): valor tuple `(rank, raw)` usa `val[0]`; escalar e lido como score ja fundido e o rank equivalente e recuperado por `1.0/(val/w) - k` (`:562`).
-Duas fusoes: a 1ª junta `[(bm,1.0),(vec,1.0)]` (`:623`); a 2ª junta `[(fused_rank,1.0),(gchunks,GRAPH_WEIGHT=0.5)]` (`:652`). O rank do grafo vem da ordem do `SELECT` (`:648-651`), nao de um score: o grafo eleva no maximo **0,008197** e nunca alcanca um doc so do BM25 (rank 50 = **0,009091**).
-### 6. Expansao do grafo (`graph_arm()`, `:567`)
-As sementes saem dos 12 primeiros **chunks** da lista fundida (`:631,638`), nao das 12 primeiras notas que o contrato §6.2 pede ⇒ o numero de sementes distintas e <= 12 e pode ser 1, e o grafo pode ficar sem vizinhanca. Tetos: 12 sementes (`:582`), **1** hop (`:27` e `../src/athena/retrieve.py:185-186`), 12 por hop (`:605`), 40 no total (`:587,600`); consulta `SELECT DISTINCT dst_id FROM edges WHERE src_id IN (...)` (`:591-593`).
-`seen` (`:581`) + `if nid not in seen` (`:596`) ⇒ a ancora **nunca** recebe boost; sem o teto total, um hub deixou **142** notas entrarem (contrato §6.4). O grafo pode **introduzir** chunks (`:644-651`): "eleva, nao introduz" e aritmetica, nao um guard (⚠️ derivado do codigo, nao medido no indice).
-### 7. `search()` - a orquestracao (`:613`)
-`bm25_arm(limit=50)` (`:616`) -> `vector_arm` so com `qvec` (`:620`) -> RRF #1 (`:623`) -> mapa de ranks (`:624-626`) -> top-12 **chunks** (`:631`) -> notas distintas (`:632-638`) -> `graph_arm` (`:641`) -> `gchunks` (`:644-651`) -> RRF #2 (`:652`) -> hidrata **so o top-k** (`:654-663`).
-Contrato do resultado (`:668-682`): `chunk_id`, `note_id`, `path`, `heading`, `text`, `offset`, `rrf_score`, `from_graph`, `content_hash`, `rank_bm25`, `rank_dense`, `rank_graph`; `stats` (`:683-691`): `bm25_ms`, `vector_ms`, `graph_ms`, `total_ms`, `bm25_hits`, `vector_hits`, `graph_notes`, `edges_traversed`, `graph_notes_reached`, `seeds`. `rrf_score` e **nao calibrado** (contrato `../contracts/turn.schema.json:87`): ordena dentro da mesma query. A escada do contrato (`DESIGN.md:29-33`) e exatamente `1/(60+r)`, r=1..5 ⇒ **naquele run o grafo contribuiu 0 para o top-5** apesar de `graph_notes=29`; quando o grafo contribui o preco aparece: `0,01926` do contrato §9.2 = `1/61 + 0,5/(60+114)`. A versao que hidratava 24k linhas custava ~10 ms/query (contrato §9.1, `DESIGN.md:889-892`).
-## CENSUS DE ESCRITA/LEITURA - o que o motor paga e nao usa
-- `chunks.text` (`:435`) e o **unico** campo de corpo lido por `search()` (`:661`, com `content_hash` ao lado).
-- `chunks.embed_text` (`:435`): **37,1%** do indice (medido 2026-10-30, reconferido 2026-11-01) e **zero** leitura; `embed_hash`, `n_tokens` e `heading_path` (sempre `None`) tambem nunca sao lidos.
-- `notes.fm_keys` / `fm_values` (`:423`), `notes.content_hash` (`:424`), `fts_note` (`:469`), `ix_notes_title` (`:61`), `ix_chunks_hash` (`:83`): **nenhum** e consultado - `fts_note` e um indice FTS completo que nenhuma query usa.
-- `meta`: **nunca** escrita e com **0 linhas** (medido 2026-10-31, `../docs/00_INDEX.md:153`) - o indice **nao registra** `embed_model` nem `embed_dim`.
-- `vec_chunk`: **nunca** escrita; so lida em `:539`, e so com `qvec`.
-=> O indice **parece** ter tres bracos e tem **dois**: lexical e grafo.
-## AS CONTRADICOES COM O PROPRIO CONTRATO - reverificadas 2026-10-31
-1. **`sqlite-vec` como motor de consulta** (DDL `:130`, query `:538-540`): **197,51 ms** p50 contra **4,43 ms** do numpy in-RAM = **45x** (contrato §4.2/§4.3, medido 2026-10-25/26). ⛔ **nao re-medivel hoje**: `usearch` e `hnswlib` estao **AUSENTES** ⇒ `bench_final.py` nao roda.
-2. **`embed_text` como coluna** (DDL `:75`, escrita `:435,442`, derivada `:323`): **dois numeros, dois artefatos** - o contrato §1.3 mede **81,7 MiB = 43%** de um indice pre-dedup de 188,21 MiB; o indice **entregue** (106,89 MiB) tem **39,64 MiB = 37,1%** (medido 2026-10-30). ⛔ o indice **nao foi reaberto** nesta passada.
-3. **`EMBED_DIM = 1536`** (`:20`, DDL `:132`) contra ADR-0004/D-3 `bge-m3` **1024-d**: o indice **nao sabe** com que dimensao foi feito, porque a tabela `meta` esta vazia.
-4. **Sementes do topo-12 em CHUNKS** (`:631,638`) contra o contrato §6.2, que pede top-12 em **NOTAS** ⇒ o grafo pode ficar sem nenhuma vizinhanca. ✅ contradicao **nova** (2026-10-31).
-**A causa real da ausencia dos vetores e estrutural.** `vec_chunk` = **0 linhas** e `vec_chunk_rowids` = **0** (medido 2026-10-31, `../docs/00_INDEX.md:148-149,151`): o indice **nunca recebeu embedding real**. ⚠️ **Correcao de causa**: `../docs/00_INDEX.md:141-142` atribui isso ao erro `no such module: vec0`, mas esse erro e **artefato do comando de medicao** (um `sqlite3.connect` puro, sem `enable_load_extension`), **nao** do ambiente: o `sqlite-vec` **0.1.9** esta instalado e a tabela `vec0` **existe** no indice entregue. A causa: **nao existe pipeline de embedding** - sem `INSERT INTO vec_chunk`, sem cliente HTTP e com `EMBED_MODEL` (`:21`) nunca lido. Os ~87% dos chunks com `embed_hash != content_hash` tem o *texto* de embedding calculado (`:323-325`) e **nenhum vetor persistido** (medido 2026-10-30, `../docs/00_INDEX.md:150`).
-**O motor ja devolve o rank de cada braco** (⚠️ **2026-11-02**: a frase que este card trazia era ❌ **falsificada**): o resultado inclui `rank_bm25`/`rank_dense`/`rank_graph` (`vaultsearch.py:676-678`), a casca mapeia-os (`../src/athena/retrieve.py:216-218`) e o turno projeta-os (`../src/athena/pipeline.py:115-117`) ⇒ os tres campos que `../contracts/turn.schema.json:84-86` declara **existem** — ❌ mas **"o schema exige os tres" esta falsificado** (medido 2026-11-03 por leitura do schema): em `:84-86` `chunk_id`/`rank_bm25`/`rank_dense`/`rank_graph` sao **opcionais e anulaveis**, e o `required` de `candidates` e `["note","fused"]` (`../contracts/turn.schema.json:80`); o `REQ-AT-MOTOR-04` marcado ⛔ em `../docs/PLAN-phases.md:119` esta **desatualizado**. `edges_traversed` tambem deixou de ser o literal `0` (`../src/athena/retrieve.py:254` le `stats`), mas `hub_capped` **continua sempre `false`**: o motor calcula-o (`vaultsearch.py:585,601,604,609`) e **nao o entrega** no `stats` (`:683-691`) ⇒ `../src/athena/retrieve.py:255` le `stats.get("hub_capped")` → `None` → `bool(None)` = **`false`**. `subgraph.seeds` continua **nao produzido** (`../src/athena/pipeline.py:209-213` escreve so `notes_reached`/`edges_traversed`/`hub_capped`; o schema aceita a ausencia, `../contracts/turn.schema.json:68`, e `subgraph` so exige `notes_reached` em `../contracts/turn.schema.json:66`).
-## CONVENTIONS - os invariantes do motor
-- **Nunca da boost na ancora**: `seen` (`:581`) + `if nid not in seen` (`:596`).
-- **Nunca expande 2 hops** (`GRAPH_HOPS = 1`, `:27`, reforcado em `../src/athena/retrieve.py:185-186`) nem **sem teto** (12 sementes `:582`, 12 por hop `:605`, 40 no total `:587,600`).
-- **Nunca hidrata tudo**: so o top-k (`:654-663`). **Nunca usa AND no FTS5**: o MATCH e OR (`:504`).
-- **Nunca confia em `embed_text` como fonte** (e derivado, nao autoridade) e **nunca re-embede** (nao ha codigo de embedding).
-## ANTI-PATTERNS - os deste motor
-- **Nunca** reindexar sem budget: build frio **341 s** e ~90% I/O de rede no `G:` (medido 2026-10-26, contrato §0.2).
-- **Nunca** re-embeder antes de a dimensao estar decidida: D-3/ADR-0004 dizem `bge-m3` **1024-d**, o codigo esta em **1536-d** e o contrato §11 marca 1536 como *"vendor-documented, not empirically confirmed"*.
-- **Nunca** editar o `DESIGN.md` como se fosse historico: e contrato, a correcao e um **acrescimo com data**. **Nunca** confiar em `erayaydn0/obsidian-vault-search`: **nao existe** (404, repo e usuario ausentes), contrato §8.1.
-- **Nunca** assumir que o `vec_chunk` tem vetores: a tabela `vec0` **existe** e esta **vazia** - conte `vec_chunk_chunks` / `vec_chunk_rowids`, nao `vec_chunk`.
-- **Nunca** ler `rrf_score` como "relevancia" (nao calibrado) nem tratar `hub_capped` como medido (vem sempre `false`: `../src/athena/retrieve.py:255` le uma chave que `vaultsearch.py:683-691` nao entrega); **nunca** assumir que `from_graph=True` significa "veio do grafo" (significa "esta numa nota expandida" - o chunk pode ter vindo do BM25).
-## STATE - o indice medido
-- `vaultsearch.py`: **706 linhas** · 28.890 B · mtime 2026-11-02 (medido 2026-11-02; `Get-Content athena/retrieval/vaultsearch.py | Measure-Object -Line` + `os.path.getsize`).
-- Densidade: **105** branch points em AST (`If`+`For`+`While`+`Try`+`BoolOp`); funcoes mais densas `build` **24**, `emit` **10**, `graph_arm` **8**, `table_spans` **6**, `sliding_windows` **6**, `chunk_note` **6** (medido 2026-11-02, `ast` sobre `vaultsearch.py`).
-- `index.sqlite`: **112.082.944 B = 106,89 MiB** · mtime **2026-10-26T12:04:51Z** · `-wal` **0 B** ⇒ **nao mudou** desde o build (medido 2026-10-31, reconferido 2026-11-01; `Get-ChildItem athena/retrieval`, stat sem abrir).
-- Deps: `numpy` 2.4.4 · `pytest` 9.1.1 · `ruff` 0.15.16 · `sqlite-vec` **0.1.9** (site-packages do usuario) · ⛔ `usearch`/`hnswlib` **AUSENTES** ⇒ `bench_final.py` **nao roda** (medido 2026-10-31; `python -m pip list`).
-- Indice: **13.509 chunks** · **6.231 arestas** (2.239 = **35,9%** mortas) · `meta` **0 linhas** · `vec_chunk` **0 linhas** (medido 2026-10-25, reconferido 2026-10-31 e 2026-11-01; contrato §1.3 e `athena/docs/00_INDEX.md:149-152`).
-- Latencia: 1,07 / 0,87 / 1,15 ms em 3 consultas com cache quente; fim a fim, p95 quente **15,2-36,1 ms** e 1a passada **20,3-279,6 ms** (swing **13,7x** sem mudanca de codigo) ⚠️ **nao e um numero singular** (medido 2026-10-26; `cd athena/retrieval; python vaultsearch.py "<q>"` e `athena eval measure`).
-## HOW TO RE-MEASURE - o que cada comando mede
-1. **Formas do motor** (sem abrir o indice): `Get-ChildItem athena/retrieval | Select-Object Name,Length,LastWriteTime` e `(Get-Content athena/retrieval/vaultsearch.py).Count` ⇒ linhas e bytes do motor.
-2. **Deps do benchmark**: `C:/Python314/python.exe -m pip list | Select-String 'sqlite-vec|usearch|hnswlib|numpy'` ⇒ o que falta para `bench_final.py` rodar.
-3. **Censo do indice** (READ-ONLY; a tabela `vec0` exige `enable_load_extension`, entao conte as shadow tables): `C:/Python314/python.exe -c "import sqlite3;c=sqlite3.connect('file:athena/retrieval/index.sqlite?mode=ro',uri=True);print('vec rows',c.execute('select count(*) from vec_chunk_chunks').fetchone());print('meta',c.execute('select count(*) from meta').fetchone());print('chunks',c.execute('select count(*) from chunks').fetchone());print('edges',c.execute('select count(*) from edges').fetchone())"` ⇒ os 4 numeros do indice.
-4. **Bytes de `embed_text`** (o numero de 37,1%, medido 2026-10-30 e reconferido 2026-11-01): `C:/Python314/python.exe -c "import sqlite3;c=sqlite3.connect('file:athena/retrieval/index.sqlite?mode=ro',uri=True);print(c.execute('select sum(length(embed_text)),sum(length(text)) from chunks').fetchone())"` ⇒ le a coluna, nao a tabela.
-5. **O motor puro** (precisa `CWD=retrieval`): `cd athena/retrieval; C:/Python314/python.exe vaultsearch.py "embedding vector dimensions"` ⇒ a latencia de uma consulta. **NAO**: `python vaultsearch.py --build` (341 s medidos em 2026-10-26, ~90% I/O de rede no `G:`) - reconstroi o indice e o torna nao-comparavel.
-## NOTAS DE MEDICAO - o ambiente
-- O `python` do PATH e o `C:\Python314\python.exe` (3.14.7); **`python3` e um stub diferente** (3.13.14) - nunca usar.
-- O `sqlite-vec` esta no site-packages do **usuario** (`%APPDATA%\Python\Python314\site-packages`), nao no do interpretador ⇒ `pip list` do site principal nao acha e o erro `no such module: vec0` e **do comando**, nao do host.
-- `index.sqlite` e **derivado**: para um censo, abrir **read-only** (`mode=ro`) e nunca escrever, reindexar nem reconstruir. `DESIGN.md` e **contrato**: correcao por **acrescimo com data**, nunca reescrevendo.
+# AGENTS.md · `retrieval/`
+
+**Escopo:** o motor de retrieval e o contrato que ele contradiz — **7** ficheiros, **2.641** linhas (`git ls-files` + `wc -l`, 2026-11-29). `vaultsearch.py` **1.112** (era 706) · `DESIGN.md` **965** (contrato, 13 seções §0–§12) · `embeber-corpus.py` **211** · `bench_final.py` **120** · `test_dense.py` **90**. **39** ficheiros referenciam o motor (`git grep -l vaultsearch`, 2026-11-29).
+**Pai:** [`../AGENTS.md`](../AGENTS.md). **Repo:** standalone (`matheusmendes720/athena`, HEAD `9e1eda6`); o motor é o **ramo da nuvem** (MiniMax `embo-01` 1536d, ADR-0048) — a cópia do substrato (cockpit, `bge-m3` 1024d) vive noutro repo, **sem gate de drift entre as duas casas** (dívida declarada, NOTA 2026-11-11).
+> **Fatos do arquivo, não do contrato.** Onde `vaultsearch.py` e `DESIGN.md` discordam, o card marca a divergência. `DESIGN.md` é **contrato**: correção por acréscimo datado, nunca reescrevendo.
+
+## OVERVIEW
+
+O motor **não é pacote**: a casca carrega-o por caminho (`src/athena/retrieve.py`, `src/athena/eval/measure.py:105`) e os testes idem (`test_edges.py:33`); abre o índice **só leitura** (`mode=ro`). O wheel empacota **só** `vaultsearch.py` (`pyproject.toml` force-include) — `index.sqlite` é estado, não versão.
+
+## WHERE TO LOOK
+- Contrato: `DESIGN.md` (965, §0–§12) · motor: `vaultsearch.py` (1.112) · promoção: `README.md`.
+- `embeber-corpus.py` (211): povoa `vec_chunk` via nuvem MiniMax `embo-01` (hífen no nome ⇒ carregado por `spec_from_file_location` em `test_embeber_corpus.py:60`).
+- `bench_final.py`: precisa `usearch`+`hnswlib`+`sqlite-vec` (⛔ ausentes ⇒ não roda). `test_dense.py`: precisa `numpy`+CWD=retrieval+índice real.
+## THE ENGINE — anatomia (`:NN` de `vaultsearch.py`, grep 2026-11-29)
+1. **Build** (`build()`, `:650`): carrega `sqlite_vec`, roda SCHEMA; sem a extensão o `vec0` falha e o build aborta. Lê o vault por env (`ATHENA_VAULT_ROOT`), dedup sha256, grava notes/chunks/fts; rebuild promove com `os.replace` (ADR-0045 D-9). **Custo:** build frio **341 s**, ~90% I/O de rede no `G:` (contrato §0.2, 2026-10-26).
+2. **Chunking** (`emit()`/`chunk_note()`): `MAX_TOKENS=512`, `OVERLAP=64`, `MIN=20`; frontmatter chunk próprio, H1/H2 dividem, fence/tabela atômicos, H3 sub-split; token = `len(text.split())` (whitespace, não BPE). CJK bigramas (`cjk_shard()`).
+3. **Lexical** (`bm25_arm()`, `:843`): `build_match_expr()` (`:824`) junta com **OR** (o AND do FTS5 colapsa a 0 linhas); `bm25(fts_chunk,5.0,1.0)`, menor=melhor; `limit=CANDIDATE_K=50` (`:124`, lido em tempo de chamada).
+4. **Denso** (`vector_arm()`, `:865`): só com `qvec`; `SELECT ... FROM vec_chunk WHERE embedding MATCH ?`. `EMBED_DIM=1536` (`:41`), `EMBED_MODEL="embo-01"` (`:47`).
+5. **RRF** (`rrf()`, `:905`): **`RRF_K=15`** (`:48`, MEDIDO; era 60), lido em **tempo de chamada** (`k=None`⇒global). Duas fusões: bm25+denso, depois +grafo (`GRAPH_WEIGHT=0.5`).
+6. **Grafo** (`graph_arm()`): sementes dos 12 primeiros **chunks** (contrato §6.2 pede NOTAS — divergência); `GRAPH_HOPS=1` (`:132`), tetos 12 sementes/12 por hop/40 total; `EdgeResolver` (`:517`) resolve arestas depois de indexar. A âncora nunca recebe boost.
+7. **`search()`** (`:972`): bm25 → denso (se qvec) → RRF#1 → top-12 chunks → grafo → RRF#2 → hidrata só top-k. Devolve `rank_bm25/dense/graph` + `stats`; `rrf_score` **não calibrado**; `from_graph=True` = "está em nota expandida", não "veio do grafo".
+## O BRAÇO DENSO — estado real (2026-11-29)
+- **Corpus:** `embeber-corpus.py` povoa `vec_chunk` (nuvem `embo-01`, 1536d, ADR-0048; decisão do dono 2026-11-10). O encadeamento (lotes, float32, retomada, paragem no 1002) está provado **sem nuvem** em `tests/test_embeber_corpus.py`.
+- **Consulta:** `retrieve.py::_query_vector` (`:217`) carrega `retrieval/embed_index.py` por caminho — ⚠️ ficheiro **ausente** da árvore e do wheel ⇒ `qvec=None` ⇒ o braço denso **degrada** neste checkout. `ATHENA_DENSE_QUERY=0` desliga-o (a suite usa isso; o reparo SH-2 também).
+- **VPS:** `ci/dense-arm.json` declara **desligado** (2026-11-10): `vec_chunk` 0 vectores vs 13.109 chunks; vec0 v0.1.9 carrega, dim 1536 bate; causa = **cota 1002** (não RAM). `retrieval/index.sqlite` **ausente** aqui (derivado, gitignored).
+- ❌ As frases antigas "o braço denso nunca executa" / "vec_chunk nunca recebe nada" / "EMBED_MODEL constante morta" estão **datadas**: o pipeline de embedding existe (corpus + consulta); o que falta é a cota e o `embed_index.py` na árvore.
+
+## DIVERGÊNCIAS COM O CONTRATO (ainda abertas)
+- **Sementes em CHUNKS, não NOTAS** (contrato §6.2) ⇒ o grafo pode ficar sem vizinhança.
+- **`embed_text`** é ~37% do índice e **zero** leitura em `search()`; `fts_note`/`fm_keys`/`meta` nunca consultados (censo 2026-10-30/31).
+- **`sqlite-vec` vs numpy in-RAM**: 197,51 ms vs 4,43 ms p50 = 45x (contrato §4.2/4.3); ⛔ não re-medível (`usearch`/`hnswlib` ausentes).
+- **Dimensão**: o produto é **nuvem 1536** (ADR-0048 supersede ADR-0004 D-3 `bge-m3` 1024); o `PLAN-phases.md:118` (REQ-AT-MOTOR-03) ainda cita a contradição antiga — **datado**.
+- `hub_capped` vem sempre `false` (o motor não o entrega no `stats`); `subgraph.seeds` não produzido; `rank_bm25/dense/graph` existem mas são **opcionais/anuláveis** no schema.
+## CONVENTIONS
+- **Nunca dá boost na âncora**; **nunca** 2 hops nem sem teto; **nunca** hidrata tudo (só top-k); **nunca** AND no FTS5 (MATCH é OR).
+- `RRF_K`/`CANDIDATE_K` lidos em tempo de chamada (NOTA 2026-11-11) para o eixo `rrf_k` do `eval/profile.py`.
+- `SCHEMA_VEC` separado do `SCHEMA` com guarda `vec_ok` — no contentor sem `sqlite_vec` o índice ainda constrói (a extensão está declarada em `pyproject.toml` desde 2026-11-09).
+
+## ANTI-PATTERNS
+- **Nunca** reindexar sem budget (341 s, ~90% I/O rede). **Nunca** abrir `index.sqlite` em escrita (derivado, `mode=ro`).
+- **Nunca** contar `vec_chunk` para provar vetores: conte as shadow `vec_chunk_chunks`/`vec_chunk_rowids` (a tabela `vec0` existe vazia).
+- **Nunca** ler `rrf_score` como relevância nem `from_graph=True` como "veio do grafo"; `hub_capped` vem sempre `false`.
+- **Nunca** editar `DESIGN.md` como histórico (contrato, acréscimo datado). **Nunca** confiar em `erayaydn0/obsidian-vault-search` (404, contrato §8.1).
+- **Nunca** re-embeder sem dimensão decidida: produto = **nuvem 1536** (ADR-0048); a divergência com o substrato (`bge-m3` 1024) continua **sem gate**.
+
+## STATE
+| Medida | Valor | Medido |
+|---|---|---|
+| motor | vaultsearch.py 1.112 · EdgeResolver :517 · build :650 · search :972 | wc -l/grep, 2026-11-29 |
+| constantes | RRF_K=15 · CANDIDATE_K=50 · EMBED_DIM=1536 · GRAPH_HOPS=1 | grep, 2026-11-29 |
+| índice | ausente neste checkout (derivado); VPS 0 vectores/13.109 chunks, cota 1002 | find + ci/dense-arm.json, 2026-11-29 |
+| menções | 39 ficheiros referenciam vaultsearch | git grep -l, 2026-11-29 |
+
+## HOW TO RE-MEASURE
+```bash
+cd retrieval && C:/Python314/python.exe vaultsearch.py "<q>"   # CWD=retrieval; índice por ATHENA_INDEX_PATH
+python retrieval/embeber-corpus.py --indice /state/index.sqlite [--lote 32]   # povoa vec_chunk (nuvem)
+# censo READ-ONLY (vec0 exige enable_load_extension; conte as shadow tables):
+C:/Python314/python.exe -c "import sqlite3;c=sqlite3.connect('file:retrieval/index.sqlite?mode=ro',uri=True);print(c.execute('select count(*) from vec_chunk_rowids').fetchone())"
+```
+⛔ `python vaultsearch.py --build` reconstrói (341 s) e torna o índice não-comparável — não rodar sem budget. O `python` do PATH é `C:/Python314/python.exe`; `python3` é outro stub — nunca usar.

@@ -1,11 +1,10 @@
-# AGENTS.md — `athena/ops/`
+# AGENTS.md — `ops/`
 
-**Escopo:** o supervisor Windows e o runbook que o dono segue — a manutencao continua do servico no PC. **3** ficheiros de conteúdo, **280** linhas (`.gitkeep` 0 · [`athena.service.py`](./athena.service.py) **178** · [`runbook.md`](./runbook.md) **102**; medido 2026-11-08 por `splitlines()` sobre `athena/ops/*`; com este card a pasta soma **350** linhas em 4 ficheiros).
-**Pai:** [`../AGENTS.md`](../AGENTS.md) — as regras do escopo; este card nao as repete.
-## TOPOLOGIA (local)
-O supervisor e o runbook sao a **operacao** da aplicacao de nuvem **Athena** — o bloco canonico da decisao do dono (**2026-11-02**) esta no [card raiz](../../AGENTS.md) e na [`ADR-0040`](../../docs/adr/ADR-0040-produtos-cloud-native-em-repos-proprios.md) (🟡 **proposto**); localmente, o que corre hoje e **dela**.
-
-❌ *"escopos deste repo"* — **falsificado em 2026-11-02**; nada foi movido para fora deste repo (ver o bloco canonico no card raiz).
+**Escopo:** o supervisor Windows e o runbook que o dono segue — a manutenção contínua do serviço no **PC**. `athena.service.py` **178** · `runbook.md` **102** = **280** linhas de conteúdo (wc -l, 2026-11-29). A operação na **VPS** vive em [`../deploy/`](../deploy/AGENTS.md).
+**Pai:** [`../AGENTS.md`](../AGENTS.md) — as regras do escopo; este card não as repete.
+**Repo:** standalone (`matheusmendes720/athena`, HEAD `9e1eda6`).
+## TOPOLOGIA (standalone, 2026-11-29)
+O supervisor e o runbook são a **operação no PC** da Athena (repo standalone desde ADR-0046; ❌ "a separação não foi executada / nada foi movido para fora" está falsificado). Os supervisores irmãos (`telegram/ops`, `hefesto/ops`) vivem agora nos **repos dos produtos**, não aqui.
 
 > **Marcas de evidencia:** `✅ verificado` · `⚠️ crido, nao provado` · `❌ ausente/falsificado` · `⛔ escopo/pendencia`. **Todo numero leva data e o comando que o reproduz.**
 
@@ -19,7 +18,7 @@ O `ops/` e onde mora a pergunta *"e se eu deixar isso ligado?"* — e a resposta
 |---|---|
 | o que mantem o servico de pe (e o que ele quebra) | [`athena.service.py`](./athena.service.py) — **178** linhas, **6** funcoes de topo (`log` 48 · `run_doctor` 57 · `child_command` 74 · `supervise` 85 · `install_task` 144 · `main` 161) |
 | o procedimento que o dono segue | [`runbook.md`](./runbook.md) — **102** linhas, **6** secoes, *Atualizado: 2026-10-26* |
-| os supervisores irmaos que **ja** trazem as correcoes | [`../../telegram/ops/telegram_channel.service.py`](../../telegram/ops/telegram_channel.service.py) · [`../../hefesto/ops/hefesto.service.py`](../../hefesto/ops/hefesto.service.py) |
+| os supervisores irmãos (correções de referência) | `telegram/ops` e `hefesto/ops` nos **repos dos produtos** (cockpit/transporte), não aqui |
 
 ## CONVENTIONS (o que o codigo faz, nao o que o docstring promete)
 
@@ -46,7 +45,7 @@ O `ops/` e onde mora a pergunta *"e se eu deixar isso ligado?"* — e a resposta
 | **F5** | o deploy real e a pasta **Startup** (`athena-service-http.cmd`), nao a tarefa `Athena` do runbook: **302** tarefas na maquina e **0** com "athena"/"telegram" ⇒ `Get-ScheduledTask Athena` da erro; e o arranque por Startup e `Interactive`, ou seja, num reboot sem logon **o watchdog nao existe** (`runbook.md:45-47`) | ✅ 2026-11-03, `schtasks /Query /FO CSV /NH` · a linha `schtasks` impressa (:151) usa `/RU SYSTEM` = `ServiceAccount`, **nao** `S4U` como o docstring promete (:9-12) |
 | **F6** | o runbook resolve o token por `~/.config/mobile-harness/secrets.env` (`runbook.md:54`) — ficheiro que o `doctor` **nunca** le: a cadeia real e env → `ATHENA_MCP_TOKEN_FILE` → `knowledge/logs/state.json` → `bearerToken` (`athena/src/athena/core/doctor.py:194`); e o §4 cobre **1 de 2** segredos (o HTTP e `athena/config/logs/service-token`, `athena/src/athena/service.py:45`) | ✅ 2026-11-03, leitura |
 | **F7** | §2 linha 1 diz *"falta dependencia de runtime → `pip install -e .`"* | ❌ **falsificado** 2026-11-03: a causa real e o `NotImplementedError` de `athena/src/athena/bot.py:31` |
-| **F8** | §5 linha 65 manda *"apague e comece"* a memoria | ❌ **falsificado** 2026-11-03: a memoria e **append-only** (`athena/src/athena/core/memory.py:6`); M2 existe (`PolicyStore`, `athena/src/athena/core/memory.py:118`), M3 (`NoteMemory.bump`, :144) e M4 (`EntityMemory.learn`, :159) levantam `NotImplementedError` ⇒ nao ha nada para reconstruir |
+| **F8** | §5 linha 65 manda *"apague e comece"* a memória | ❌ **falsificado**: a memória é **append-only** (`core/memory.py:6`); M2 existe (`PolicyStore`), M3 (`NoteMemory.bump`, :145) levanta `NotImplementedError`, mas **M4 já é real** (`EntityMemory`, 2026-11-09) ⇒ não há nada para reconstruir |
 | **F9** | §2 linha 5 manda o operador correr `hefesto doctor` para ver "os 4 harnesses" | ⛔ **contaminacao entre verticais**: o router de harness e do Hefesto, e um portao fechado e *ignore*, nao "depois" |
 | **F10** | o §6 do runbook esta certo — e contradiz o §2: manda ler o log antes de reiniciar, mas (F3) **nao ha log** que diga a causa | ✅ 2026-11-02, leitura |
 
